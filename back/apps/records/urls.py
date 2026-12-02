@@ -1,0 +1,14 @@
+from django.urls import path
+
+from . import views
+
+base = "pages/<slug:page_slug>/records/"
+
+urlpatterns = [
+    path(base, views.RecordListView.as_view()),
+    path(base + "export/", views.RecordExportView.as_view()),
+    path(base + "lookup/", views.RecordLookupView.as_view()),
+    path(base + "<int:pk>/", views.RecordDetailView.as_view()),
+    path(base + "<int:pk>/transition/", views.RecordTransitionView.as_view()),
+    path(base + "<int:pk>/history/", views.RecordHistoryView.as_view()),
+]

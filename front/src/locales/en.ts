@@ -1,0 +1,80 @@
+// English: the source of truth. Every other locale must have exactly these keys
+// (TypeScript checks it via the Messages type). Use {name} for values passed to t().
+const en = {
+  'menu.launchpad': 'Launchpad',
+  'menu.builder': 'Page builder',
+  'menu.users': 'Users',
+  'menu.settings': 'Settings',
+  'menu.toggle': 'Toggle sidebar (`)',
+  'menu.logout': 'Log out',
+  'menu.apps': 'Apps',
+  'menu.admin': 'Administration',
+
+  'auth.title': 'Sign in',
+  'auth.subtitle': 'Use the account your administrator gave you.',
+  'auth.username': 'Username',
+  'auth.password': 'Password',
+  'auth.submit': 'Sign in',
+  'auth.expired': 'Your session ended. Sign in again.',
+
+  'settings.title': 'Settings',
+  'settings.account': 'Account',
+  'settings.changePassword': 'Change password',
+  'settings.currentPassword': 'Current password',
+  'settings.newPassword': 'New password',
+  'settings.passwordChanged': 'Password changed. Other devices are signed out.',
+  'settings.theme': 'Theme',
+  'settings.light': 'Light',
+  'settings.dark': 'Dark',
+  'settings.language': 'Language',
+  'settings.display': 'Display',
+  'settings.fullscreen': 'Fullscreen',
+  'settings.fullscreenHint': 'Hide browser bars',
+  'settings.fullscreenUnsupported': 'Not supported in this browser.',
+  'settings.shortcuts': 'Shortcuts',
+  'settings.shortcutsHint': 'On Mac, use ⌘ instead of Ctrl.',
+  'settings.shortcut.sidebar': 'Toggle sidebar',
+  'settings.shortcut.theme': 'Next theme',
+  'settings.shortcut.search': 'Search the list',
+  'settings.shortcut.new': 'New record',
+  'settings.shortcut.save': 'Save the form',
+
+  'common.save': 'Save',
+  'common.saving': 'Saving…',
+  'common.cancel': 'Cancel',
+  'common.edit': 'Edit',
+  'common.delete': 'Delete',
+  'common.close': 'Close',
+  'common.all': 'All',
+  'common.search': 'Search…',
+  'common.empty': 'Nothing yet',
+  'common.new': 'New',
+  'common.back': 'Back',
+  'common.export': 'Export CSV',
+  'common.loading': 'Loading',
+  'common.loadError': "Couldn't load data",
+  'common.retry': 'Try again',
+  'common.forbidden': "You don't have access to this.",
+
+  'theme.light': 'Light',
+  'theme.dark': 'Dark',
+  'theme.linen': 'Linen',
+  'theme.matte': 'Matte',
+  'theme.sage': 'Sage',
+  'theme.hygge': 'Hygge',
+  'theme.spruce': 'Spruce',
+  'theme.fjord': 'Fjord',
+
+  'notFound.title': 'Page not found',
+  'notFound.text': "The page you're looking for doesn't exist or you can't open it.",
+  'notFound.back': 'Back to launchpad',
+
+  'error.title': 'Something went wrong',
+  'error.text': 'Try reloading the page.',
+  'error.reload': 'Reload',
+}
+
+export type MessageKey = keyof typeof en
+export type Messages = Record<MessageKey, string>
+
+export default en satisfies Messages

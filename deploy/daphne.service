@@ -1,0 +1,19 @@
+# systemd unit for the Django backend. Copy to /etc/systemd/system/erp.service, adjust paths/user, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now erp
+# Logs: journalctl -u erp -f
+[Unit]
+Description=Workbench ERP (daphne)
+After=network.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/srv/erp/back
+# settings come from /srv/erp/back/.env (python-dotenv)
+ExecStartPre=/srv/erp/back/.venv/bin/python manage.py migrate --noinput
+ExecStart=/srv/erp/back/.venv/bin/daphne --bind 127.0.0.1 --port 8000 --proxy-headers config.asgi:application
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
