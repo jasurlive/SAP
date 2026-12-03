@@ -4,7 +4,9 @@
 //   3. add an entry below; the language switch in Settings appears once there are two
 import type { ComponentType } from 'react'
 import en, { type Messages } from './en'
-import { FlagGB } from '../shared/Flags'
+import ru from './ru'
+import uz from './uz'
+import { FlagGB, FlagRU, FlagUZ } from '../shared/Flags'
 
 export type { MessageKey, Messages } from './en'
 
@@ -16,6 +18,8 @@ type LocaleInfo = {
 
 export const LOCALES = {
   en: { name: 'English', flag: FlagGB, messages: en },
+  uz: { name: 'O‘zbekcha', flag: FlagUZ, messages: uz },
+  ru: { name: 'Русский', flag: FlagRU, messages: ru },
 } satisfies Record<string, LocaleInfo>
 
 export type Locale = keyof typeof LOCALES

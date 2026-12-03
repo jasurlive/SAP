@@ -6,7 +6,8 @@
 #   GET    records/<id>/            one record with permissions and resolved links
 #   PATCH  records/<id>/            {"data": {...changed keys}, "version": 3}
 #   DELETE records/<id>/
-#   POST   records/<id>/transition/ {"to": "approved", "note": "", "version": 3}
+#   POST   records/preview/         {"data": {...}, "id": optional} -> errors, computed values, hidden / read-only / required
+#   POST   records/<id>/transition/ {"transition": "approve", "note": "", "version": 3}  ("to": "<status>" still works)
 #   GET    records/<id>/history/    audit trail
 import csv
 
@@ -21,12 +22,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.builder import fieldtypes
-from apps.builder.models import Page
+from apps.builder.models import Field, Page
 from apps.core.pagination import DefaultPagination
 
 from . import services
 from .models import Record
-from .serializers import event_data, record_data, records_data, resolve_references
+from .context import PageContext
+from .serializers import event_data, record_data, records_data, resolve_files, resolve_people, resolve_references
 
 ORDERINGS = {"created", "updated", "number", "title", "status"}
 
@@ -61,6 +63,8 @@ class PageScopedView(APIView):
                     value = value == "true"
                 elif field.type == "reference":
                     value = int(value) if value.isdigit() else -1
+                elif field.type == "user":
+                    value = self.request.user.pk if value == "me" else int(value) if value.isdigit() else -1
                 qs = qs.filter(**{f"data__{field.key}": value})
 
         ordering = params.get("ordering", "-number")
@@ -70,7 +74,8 @@ class PageScopedView(APIView):
             expr = name
         elif name in fields:
             key = KT(f"data__{name}")
-            expr = Cast(key, FloatField()) if fields[name].type in fieldtypes.NUMERIC else key
+            numeric = fields[name].type in fieldtypes.NUMERIC or (fields[name].type == "computed" and fields[name].result_type in fieldtypes.NUMERIC)
+            expr = Cast(key, FloatField()) if numeric else key
         else:
             expr = "number"
         if isinstance(expr, str):
@@ -84,8 +89,8 @@ class PageScopedView(APIView):
 
     def one(self, record):
         record.refresh_from_db()
-        page = record.page
-        return record_data(record, self.request.user, resolve_references(page, [record]))
+        ctx = PageContext(record.page)
+        return record_data(record, self.request.user, ctx, resolve_references(record.page, [record]))
 
 
 class RecordListView(PageScopedView):
@@ -93,7 +98,7 @@ class RecordListView(PageScopedView):
         page = self.get_page()
         paginator = DefaultPagination()
         rows = paginator.paginate_queryset(self.filtered_records(page), request, view=self)
-        return paginator.get_paginated_response(records_data(page, rows, request.user))
+        return paginator.get_paginated_response(records_data(PageContext(page), rows, request.user))
 
     def post(self, request, page_slug):
         page = self.get_page()
@@ -120,10 +125,53 @@ class RecordDetailView(PageScopedView):
 class RecordTransitionView(PageScopedView):
     def post(self, request, page_slug, pk):
         page = self.get_page()
+        key = request.data.get("transition")
         record = services.transition_record(
-            self.get_record(page), request.user, request.data.get("to"), request.data.get("note", ""), request.data.get("version")
+            self.get_record(page), request.user, key=key if isinstance(key, str) else None,
+            note=request.data.get("note", ""), version=request.data.get("version"), to=request.data.get("to"),
         )
         return Response(self.one(record))
+
+
+class RecordRelatedView(PageScopedView):
+    """Records on other pages that link to this one ("Repair cases of this unit"), newest first, per link field.
+    Only pages the person may see; the browser offers "+ New" with the link filled in."""
+
+    def get(self, request, page_slug, pk):
+        page = self.get_page()
+        record = self.get_record(page)
+        links = Field.objects.filter(type="reference", reference_page=page).select_related("page").order_by("page__title", "position")
+        if not request.user.is_admin:
+            links = links.filter(page__is_published=True)
+        out = []
+        for link in links:
+            qs = Record.objects.filter(page=link.page, **{f"data__{link.key}": record.pk}).order_by("-number")
+            ctx = PageContext(link.page)
+            rows = list(qs[:10])
+            out.append({
+                "page": {"slug": link.page.slug, "title": link.page.title, "icon": link.page.icon},
+                "field": {"key": link.key, "label": link.label},
+                "count": qs.count(),
+                "can_create": request.user.has_role("member"),
+                "records": [
+                    {"id": r.pk, "number": r.number_text, "title": r.title, "status": r.status,
+                     "status_label": ctx.workflow.label(r.status), "status_color": ctx.workflow.color(r.status),
+                     "workflow": ctx.workflow.has_transitions, "updated": r.updated}
+                    for r in rows
+                ],
+            })
+        return Response(out)
+
+
+class RecordPreviewView(PageScopedView):
+    """The form calls this while people type: the same checks as saving, nothing is stored."""
+
+    def post(self, request, page_slug):
+        page = self.get_page()
+        instance = None
+        if record_id := request.data.get("id"):
+            instance = get_object_or_404(Record, page=page, pk=record_id) if str(record_id).isdigit() else None
+        return Response(services.preview(page, request.user, request.data.get("data", {}), instance))
 
 
 class RecordHistoryView(PageScopedView):
@@ -164,12 +212,15 @@ class RecordExportView(PageScopedView):
         page = self.get_page()
         fields = list(page.fields.all())
         qs = self.filtered_records(page)
+        workflow = PageContext(page).workflow
+
+        people, files = {}, {}
 
         def cell(field, record, refs):
             value = record.data.get(field.key)
             if fieldtypes.is_empty(value):
                 return ""
-            if field.type == "boolean":
+            if field.type == "boolean" or isinstance(value, bool):
                 return "Yes" if value else "No"
             if field.type in ("select", "multiselect"):
                 labels = {o["value"]: o["label"] for o in field.options}
@@ -177,6 +228,10 @@ class RecordExportView(PageScopedView):
             if field.type == "reference":
                 ref = refs.get(field.key, {}).get(value)
                 return f"{ref['number']} {ref['title']}".strip() if ref else value
+            if field.type == "user":
+                return people.get(value, {}).get("name", value)
+            if field.type == "file":
+                return "; ".join(files.get(i, {}).get("name", "?") for i in value)
             return value
 
         def rows():
@@ -196,9 +251,13 @@ class RecordExportView(PageScopedView):
                 return
             writer = csv.writer(_Echo())
             refs = resolve_references(page, batch)
+            people.clear()
+            people.update(resolve_people(page, batch))
+            files.clear()
+            files.update({f["id"]: f for infos in resolve_files(page, batch).values() for f in infos})
             for r in batch:
                 yield writer.writerow([_csv_safe(v) for v in (
-                    [r.display_number, r.get_status_display()]
+                    [r.display_number, workflow.label(r.status)]
                     + [cell(f, r, refs) for f in fields]
                     + [timezone.localtime(r.created).strftime("%Y-%m-%d %H:%M"), r.created_by.display_name if r.created_by else ""]
                 )])

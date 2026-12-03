@@ -14,6 +14,9 @@ export function toLocalInput(iso: string) {
 
 // form state for one field from a stored value (or the field's default for new records)
 export function toFormValue(field: FieldDef, stored: unknown): FormValue {
+  if (field.type === 'computed' || field.type === 'rollup') return field.result_type === 'boolean' ? stored === true : isEmpty(stored) ? '' : String(stored)
+  if (field.type === 'user') return typeof stored === 'number' ? stored : null
+  if (field.type === 'file') return Array.isArray(stored) ? (stored as string[]) : []
   if (field.type === 'boolean') return stored === true
   if (field.type === 'multiselect') return Array.isArray(stored) ? (stored as string[]) : []
   if (field.type === 'reference') return typeof stored === 'number' ? stored : null
@@ -26,10 +29,10 @@ export function initialValues(fields: FieldDef[], data?: Record<string, unknown>
   return Object.fromEntries(fields.map((f) => [f.key, toFormValue(f, data ? data[f.key] : f.default)]))
 }
 
-// form state -> what the API gets (the server does the real cleaning)
+// form state -> what the API gets (the server does the real cleaning; it calculates computed fields itself)
 export function toPayload(fields: FieldDef[], values: Record<string, FormValue>) {
   return Object.fromEntries(
-    fields.map((f) => {
+    fields.filter((f) => !isDerived(f)).map((f) => {
       const v = values[f.key]
       if (f.type === 'datetime' && typeof v === 'string' && v) return [f.key, new Date(v).toISOString()]
       if (typeof v === 'string') return [f.key, v.trim() === '' ? null : v]
@@ -40,15 +43,31 @@ export function toPayload(fields: FieldDef[], values: Record<string, FormValue>)
 
 const optionLabel = (field: FieldDef, value: string) => field.options.find((o) => o.value === value)?.label ?? value
 
-export function displayValue(field: FieldDef, record: Pick<RecordRow, 'data' | 'refs'>): string {
+// values the server calculates (formulas, summaries): shown, never sent
+export const isDerived = (field: FieldDef) => field.type === 'computed' || field.type === 'rollup'
+
+// a calculated field shows its value like a field of its result type
+const shownType = (field: FieldDef) => (isDerived(field) ? field.result_type || 'decimal' : field.type)
+
+export function displayValue(field: FieldDef, record: Pick<RecordRow, 'data' | 'refs'> & Partial<Pick<RecordRow, 'people' | 'files'>>): string {
   const value = record.data[field.key]
-  if (field.type === 'boolean') return value ? 'Yes' : 'No'
+  const type = shownType(field)
+  if (type === 'boolean') return value ? 'Yes' : 'No'
   if (isEmpty(value)) return ''
-  switch (field.type) {
+  switch (type) {
     case 'select':
       return optionLabel(field, String(value))
     case 'multiselect':
       return (value as string[]).map((v) => optionLabel(field, v)).join(', ')
+    case 'user': {
+      const person = record.people?.[String(value)]
+      return person ? `${person.name}${person.active ? '' : ' (inactive)'}` : `#${value}`
+    }
+    case 'file': {
+      const ids = value as string[]
+      const names = ids.map((id) => record.files?.find((f) => f.id === id)?.name).filter(Boolean)
+      return names.length ? names.join(', ') : `${ids.length} file${ids.length === 1 ? '' : 's'}`
+    }
     case 'reference': {
       const ref = record.refs[field.key]
       return ref ? `${ref.number} ${ref.title}`.trim() : `#${value}`
@@ -68,7 +87,7 @@ export function displayValue(field: FieldDef, record: Pick<RecordRow, 'data' | '
   }
 }
 
-export const isNumeric = (field: FieldDef) => field.type === 'integer' || field.type === 'decimal'
+export const isNumeric = (field: FieldDef) => ['integer', 'decimal'].includes(shownType(field))
 
 // "Customer name" -> "customer_name": the builder suggests a key from the label
 export const keyFromLabel = (label: string) =>

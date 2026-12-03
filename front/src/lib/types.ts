@@ -17,7 +17,14 @@ export type User = {
 
 export type FieldType =
   | 'text' | 'textarea' | 'email' | 'url' | 'phone' | 'integer' | 'decimal'
-  | 'date' | 'datetime' | 'boolean' | 'select' | 'multiselect' | 'reference'
+  | 'date' | 'datetime' | 'boolean' | 'select' | 'multiselect' | 'reference' | 'computed'
+  | 'user' | 'file' | 'rollup'
+
+export type RollupDef = { link: string; agg: 'count' | 'sum' | 'min' | 'max' | 'avg'; field: string; filter: string }
+export type FileInfo = { id: string; name: string; size: number; content_type: string }
+export type Person = { id: number; name: string; active: boolean }
+
+export type ResultType = 'decimal' | 'integer' | 'text' | 'date' | 'boolean'
 
 export type Option = { value: string; label: string }
 export type Validators = Record<string, unknown>
@@ -59,6 +66,78 @@ export type FieldDef = {
   show_in_list: boolean
   section: string
   position: number
+  // expressions (back/apps/core/expr.py); empty = no condition
+  visible_when: string
+  required_when: string
+  readonly_when: string
+  // computed fields only
+  expression: string
+  result_type: ResultType | ''
+  // rollup fields only: summary of the records of `reference_page` whose `link` field points here
+  rollup: RollupDef | null
+}
+
+export type StatusCategory = 'open' | 'active' | 'done' | 'cancelled'
+
+export type StatusInfo = { key: string; label: string; color: string; category: StatusCategory; is_initial: boolean }
+
+export type WorkflowInfo = {
+  key: string
+  label: string
+  has_transitions: boolean
+  statuses: StatusInfo[]
+  transitions: { key: string; label: string }[]
+}
+
+export type RuleDef = {
+  id: number
+  condition: string
+  message: string
+  field_key: string
+  applies_on: string[]
+  active: boolean
+  position: number
+}
+
+// a workflow as the builder edits it: GET/PUT /status-profiles/<key>/
+export type StatusDef = {
+  key: string
+  label: string
+  category: StatusCategory
+  color: string
+  is_initial: boolean
+  owner_can_edit: boolean
+  locks_record: boolean
+  allow_delete: boolean
+  editable_fields: string[]
+}
+
+export type TransitionDef = {
+  key: string
+  label: string
+  source: string | null
+  target: string
+  min_role: 'member' | 'manager' | 'admin'
+  owner_only: boolean
+  condition: string
+  require_note: boolean
+  required_fields: string[]
+  validate: boolean
+  confirm_text: string
+  style: 'default' | 'primary' | 'danger'
+}
+
+export type StatusProfile = {
+  id: number
+  key: string
+  label: string
+  description: string
+  is_system: boolean
+  statuses: StatusDef[]
+  transitions: TransitionDef[]
+  pages: { slug: string; title: string }[]
+  status_counts: Record<string, number>
+  updated: string
 }
 
 export type PageDef = {
@@ -68,8 +147,11 @@ export type PageDef = {
   description: string
   module: string
   icon: string
-  number_prefix: string
+  number_pattern: string
+  number_reset: 'never' | 'yearly' | 'monthly'
+  number_example: string
   title_field: string
+  status_profile: string
   workflow_enabled: boolean
   is_published: boolean
   position: number
@@ -78,26 +160,50 @@ export type PageDef = {
   record_count: number
   permissions: { can_create: boolean; can_manage_records: boolean; can_design: boolean }
   fields?: FieldDef[]
+  workflow?: WorkflowInfo
+  rules?: RuleDef[]
+  status_counts?: Record<string, number>
 }
 
 export type RefInfo = { id: number; number: string; title: string }
 
-export type Transition = { to: string; label: string }
+export type Transition = {
+  key: string
+  label: string
+  to: string
+  to_label: string
+  style: 'default' | 'primary' | 'danger'
+  require_note: boolean
+  confirm: string
+}
 
 export type RecordRow = {
   id: number
   number: string
   title: string
-  status: 'active' | 'draft' | 'submitted' | 'approved' | 'rejected'
+  status: string
   status_label: string
+  status_color: string
   data: Record<string, unknown>
   refs: Record<string, RefInfo>
+  people: Record<string, Person>
+  files: FileInfo[]
   version: number
   created: string
   updated: string
   created_by: { id: number; name: string } | null
   updated_by: { id: number; name: string } | null
-  permissions: { can_edit: boolean; can_delete: boolean; transitions: Transition[] }
+  // only on a single record (GET records/<id>/), not in lists
+  permissions?: { can_edit: boolean; can_delete: boolean; transitions: Transition[]; editable_fields: string[] }
+}
+
+// POST records/preview/: the server's verdict on unsaved values
+export type PreviewResult = {
+  errors: Record<string, string[]>
+  computed: Record<string, unknown>
+  hidden: string[]
+  readonly: string[]
+  required: string[]
 }
 
 export type AuditEvent = {
@@ -114,11 +220,27 @@ export type AuditEvent = {
   created: string
 }
 
-export type ValidatorSpec = { name: string; label: string; kind: 'int' | 'number' | 'bool' | 'string' | 'regex' | 'date' | 'list'; help: string }
+export type ValidatorSpec = { name: string; label: string; kind: 'int' | 'number' | 'bool' | 'string' | 'regex' | 'date' | 'list' | 'extensions'; help: string }
+
+export type RelatedGroup = {
+  page: { slug: string; title: string; icon: string }
+  field: { key: string; label: string }
+  count: number
+  can_create: boolean
+  records: { id: number; number: string; title: string; status: string; status_label: string; status_color: string; workflow: boolean; updated: string }[]
+}
 
 export type Schema = {
-  types: { value: FieldType; label: string; validators: string[]; needs_options: boolean; needs_reference: boolean }[]
+  types: { value: FieldType; label: string; validators: string[]; needs_options: boolean; needs_reference: boolean; computed: boolean; rollup: boolean }[]
+  rollup_aggregates: RollupDef['agg'][]
+  icon_packs: string[]
   validators: ValidatorSpec[]
+  result_types: ResultType[]
+  functions: { name: string; help: string }[]
+  roles: string[]
+  status_categories: Option[]
+  transition_styles: Option[]
+  number_tokens: string[]
   limits: { text_max: number; textarea_max: number; pattern_max: number; max_options: number }
   icons: string[]
   widths: Option[]
@@ -135,6 +257,7 @@ export type Dashboard = {
     workflow_enabled: boolean
     count: number
     by_status: Record<string, number>
+    waiting: number
   }[]
   totals: { records: number; pages: number; users: number }
   inbox: { my_open: number; to_approve?: number }
@@ -145,5 +268,5 @@ export type Dashboard = {
 export type Meta = {
   app_name: string
   accounts: { roles: Option[]; password_min_length: number }
-  records: { statuses: Option[]; actions: Option[] }
+  records: { actions: Option[] }
 }

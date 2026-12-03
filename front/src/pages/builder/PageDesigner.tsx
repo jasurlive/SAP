@@ -4,7 +4,8 @@ import { FiArrowDown, FiArrowLeft, FiArrowUp, FiEdit2, FiExternalLink, FiMove, F
 import { useGet } from '../../hooks/GET/useGet'
 import { refreshPages, usePage, usePages } from '../../hooks/GET/usePages'
 import { api, errorText } from '../../lib/api'
-import { initialValues } from '../../lib/fields'
+import { initialValues, isDerived, toFormValue } from '../../lib/fields'
+import { isDynamic, usePreview } from '../../hooks/POST/usePreview'
 import { pageIcon } from '../../lib/icons'
 import type { FieldDef, PageDef, Schema } from '../../lib/types'
 import { validateValue, type FormValue } from '../../lib/validate'
@@ -14,8 +15,11 @@ import { ErrorState, Skeleton } from '../../shared/States'
 import NotFound from '../NotFound'
 import FieldEditor from './FieldEditor'
 import PageSettingsForm from './PageSettingsForm'
+import RulesEditor from './RulesEditor'
+import WorkflowEditor from './WorkflowEditor'
 
-type Tab = 'fields' | 'preview' | 'settings'
+type Tab = 'fields' | 'rules' | 'workflow' | 'preview' | 'settings'
+const TAB_LABELS: Record<Tab, string> = { fields: 'Fields', rules: 'Rules', workflow: 'Workflow', preview: 'Preview & test', settings: 'Settings' }
 
 export default function PageDesigner() {
   const { slug = '' } = useParams()
@@ -108,7 +112,7 @@ function Designer({ page, schema, pages }: { page: PageDef; schema: Schema; page
           <h1 className="page-title">{page.title}</h1>
           <p className="ui-muted">
             /app/{page.slug} · {fields.length} fields · {page.record_count} records
-            {page.workflow_enabled && ' · approval workflow'}
+            {` · ${page.workflow?.label ?? page.status_profile} workflow`} · numbers like <span className="mono">{page.number_example}</span>
           </p>
         </div>
         <Link to={`/app/${page.slug}`} className="btn">
@@ -126,9 +130,11 @@ function Designer({ page, schema, pages }: { page: PageDef; schema: Schema; page
       )}
 
       <div className="ui-segmented designer-tabs" role="tablist">
-        {(['fields', 'preview', 'settings'] as Tab[]).map((t) => (
+        {(Object.keys(TAB_LABELS) as Tab[]).map((t) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {t === 'fields' ? `Fields (${fields.length})` : t === 'preview' ? 'Preview & test' : 'Settings'}
+            {TAB_LABELS[t]}
+            {t === 'fields' && ` (${fields.length})`}
+            {t === 'rules' && page.rules?.length ? ` (${page.rules.length})` : ''}
           </button>
         ))}
       </div>
@@ -161,6 +167,14 @@ function Designer({ page, schema, pages }: { page: PageDef; schema: Schema; page
                       {f.reference_page_title && ` → ${f.reference_page_title}`}
                       {f.section && ` · ${f.section}`}
                     </p>
+                    {f.type === 'computed' && <p className="ui-muted mono">= {f.expression}</p>}
+                    {(f.visible_when || f.required_when || f.readonly_when) && (
+                      <p className="rule-badges">
+                        {f.visible_when && <span className="ui-badge is-muted mono" title="Show only when">if {f.visible_when}</span>}
+                        {f.required_when && <span className="ui-badge is-muted mono" title="Required when">required if {f.required_when}</span>}
+                        {f.readonly_when && <span className="ui-badge is-muted mono" title="Read-only when">locked if {f.readonly_when}</span>}
+                      </p>
+                    )}
                     <RuleBadges field={f} schema={schema} />
                   </div>
                   <div className="row-actions">
@@ -187,14 +201,17 @@ function Designer({ page, schema, pages }: { page: PageDef; schema: Schema; page
         </section>
       )}
 
-      {tab === 'preview' && <Preview key={page.updated} fields={fields} />}
+      {tab === 'rules' && <RulesEditor page={page} />}
+
+      {tab === 'workflow' && <WorkflowEditor page={page} schema={schema} />}
+
+      {tab === 'preview' && <Preview key={page.updated} page={page} fields={fields} />}
 
       {tab === 'settings' && (
         <section className="ui-card settings-card-wide">
           <PageSettingsForm
             key={page.updated}
             page={page}
-            icons={schema.icons}
             modules={[...new Set(pages.map((p) => p.module).filter(Boolean))]}
             onSaved={(saved) => {
               refreshPages()
@@ -249,13 +266,17 @@ function RuleBadges({ field, schema }: { field: FieldDef; schema: Schema }) {
   )
 }
 
-// the real form, filled in locally: admins can check layout and validation before publishing
-function Preview({ fields }: { fields: FieldDef[] }) {
+// the real form, filled in locally: admins can check layout, conditions, formulas and validation before publishing
+function Preview({ page, fields }: { page: PageDef; fields: FieldDef[] }) {
   const [values, setValues] = useState<Record<string, FormValue>>(() => initialValues(fields))
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const preview = usePreview(page.slug, fields, values, null, isDynamic(fields))
+  const shown = preview
+    ? { ...values, ...Object.fromEntries(fields.filter(isDerived).map((f) => [f.key, toFormValue(f, preview.computed[f.key])])) }
+    : values
   const check = (key: string, value: FormValue) => {
     const field = fields.find((f) => f.key === key)!
-    const msg = validateValue(field, value)
+    const msg = validateValue(field, value, field.required || !!preview?.state.required.has(key))
     setErrors((e) => {
       const next = { ...e }
       if (msg) next[key] = msg
@@ -269,8 +290,9 @@ function Preview({ fields }: { fields: FieldDef[] }) {
       <p className="ui-note">Preview: nothing is saved. Rules that need the database (unique values, links) are checked when a real record is saved.</p>
       <DynamicForm
         fields={fields}
-        values={values}
+        values={shown}
         errors={errors}
+        state={preview?.state}
         onChange={(key, value) => {
           setValues((v) => ({ ...v, [key]: value }))
           if (errors[key]) check(key, value)

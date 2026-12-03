@@ -9,7 +9,7 @@ class RecordAdmin(admin.ModelAdmin):
     list_display = ["__str__", "page", "status", "created_by", "updated"]
     list_filter = ["page", "status"]
     search_fields = ["title", "search_text"]
-    readonly_fields = ["page", "number", "data", "title", "search_text", "status", "version", "created_by", "updated_by", "created", "updated"]
+    readonly_fields = ["page", "number", "number_text", "data", "title", "search_text", "status", "version", "created_by", "updated_by", "created", "updated"]
 
     def has_add_permission(self, request):
         return False

@@ -66,6 +66,10 @@
 .status-submitted { background: color-mix(in srgb, #d49a2a 18%, transparent); color: color-mix(in srgb, #b07812 85%, var(--text)); }
 .status-approved { background: color-mix(in srgb, #3f9a63 16%, transparent); color: color-mix(in srgb, #2f7a4c 85%, var(--text)); }
 .status-rejected { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
+.status-badge.is-colored {
+  background: color-mix(in srgb, var(--status) 16%, transparent);
+  color: color-mix(in srgb, var(--status) 78%, var(--text));
+}
 
 /* ---------- login ---------- */
 
@@ -390,6 +394,29 @@
   font-size: 0.78rem;
 }
 
+/* calculated (formula) fields: shown, never typed into */
+.dform-computed {
+  display: flex;
+  align-items: center;
+  min-height: 2.4rem;
+  background: var(--hover);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+/* locked by a condition or the record's status */
+.dform-locked {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.dform-lock {
+  font-weight: 400;
+  font-size: 0.75rem;
+}
+
 .dform-field.has-error .ui-control,
 .ui-control[aria-invalid='true'] {
   border-color: var(--danger);
@@ -609,9 +636,11 @@
   color: var(--accent);
 }
 
+/* builder panels fill the available width on every screen; their rows reflow instead of shrinking */
 .settings-card-wide {
-  max-width: 760px;
-  padding: 1.25rem;
+  width: 100%;
+  min-width: 0;
+  padding: clamp(0.85rem, 2.5vw, 1.25rem);
 }
 
 .danger-zone {
@@ -622,4 +651,294 @@
   padding: 0.9rem;
   border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
   border-radius: 12px;
+}
+
+/* ---------- expressions, rules, workflows (builder) ---------- */
+
+.expr-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.expr-row textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.4rem;
+  resize: vertical;
+}
+
+.expr-field + .expr-field {
+  margin-top: 0.6rem;
+}
+
+.fn-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+}
+
+.wf-status-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.6rem;
+}
+
+.wf-status-list .wf-move + .wf-move {
+  margin-top: 0;
+}
+
+.wf-status {
+  border-inline-start-width: 4px;
+}
+
+.wf-color input[type='color'] {
+  width: 100%;
+  height: 2.4rem;
+  padding: 0.15rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: none;
+}
+
+.wf-graph {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.4rem 0 1rem;
+}
+
+.wf-move {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.wf-move + .wf-move {
+  margin-top: 0.6rem;
+}
+
+.wf-head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.rule-list {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+/* the workflow name takes the row; the copy button drops below it on narrow screens */
+.wf-head > .ui-grow {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+/* ---------- icons: library and uploaded SVGs, sized like react-icons (1em) ---------- */
+
+.app-icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex: none;
+  vertical-align: -0.125em;
+}
+
+.app-icon.is-asset {
+  background-color: currentColor;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+}
+
+.app-icon.is-asset.is-colored {
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+}
+
+.icon-picker-box {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.icon-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.icon-picker-head .ui-control {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.icon-current {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 1.4rem;
+}
+
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 0.35rem;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 0.15rem;
+}
+
+.icon-grid .icon-option {
+  width: 100%;
+  aspect-ratio: 1;
+  height: auto;
+  font-size: 1.2rem;
+}
+
+.icon-asset-cell {
+  position: relative;
+}
+
+.icon-asset-cell .icon-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.7rem;
+  place-items: center;
+}
+
+.icon-asset-cell:hover .icon-remove,
+.icon-asset-cell:focus-within .icon-remove {
+  display: grid;
+}
+
+/* ---------- file fields ---------- */
+
+.file-input {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: start;
+  min-width: 0;
+}
+
+.file-list {
+  display: grid;
+  gap: 0.3rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.file-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.file-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--hover);
+}
+
+/* ---------- related records (side panel) ---------- */
+
+.related-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.related-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.4rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.related-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.related-list .ui-link {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---------- app templates ---------- */
+
+.template-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.template-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.template-pages li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+}
+
+.template-pages li.is-installed {
+  color: var(--text);
 }

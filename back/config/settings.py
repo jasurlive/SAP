@@ -113,6 +113,11 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+# uploaded record files (photos, certificates). Never served as static files: GET /api/files/<id>/ checks
+# that the person may see the page first. Back this folder up together with the database.
+FILES_ROOT = Path(os.getenv("FILES_ROOT") or BASE_DIR / "uploads")
+FILE_MAX_MB = int(os.getenv("FILE_MAX_MB") or 20)
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {

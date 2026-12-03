@@ -1,16 +1,22 @@
 import { useState, type FormEvent } from 'react'
 import { api, errorText, fieldErrors } from '../../lib/api'
 import { keyFromLabel, toFormValue, toPayload } from '../../lib/fields'
-import type { FieldDef, FieldType, Option, PageDef, Schema, ValidatorSpec } from '../../lib/types'
+import type { FieldDef, FieldType, Option, PageDef, RollupDef, Schema, ValidatorSpec } from '../../lib/types'
+import { useGet } from '../../hooks/GET/useGet'
 import { validateValue, type FormValue } from '../../lib/validate'
 import DynamicForm from '../../components/form/DynamicForm'
+import ExpressionInput from '../../components/builder/ExpressionInput'
 
 type Draft = Omit<FieldDef, 'id' | 'position' | 'reference_page_title'>
 
 const BLANK: Draft = {
   key: '', label: '', type: 'text', required: false, help_text: '', placeholder: '', default: null, options: [],
   validators: {}, reference_page: null, width: 'full', show_in_list: true, section: '',
+  visible_when: '', required_when: '', readonly_when: '', expression: '', result_type: '', rollup: null,
 }
+
+const NEW_ROLLUP: RollupDef = { link: '', agg: 'count', field: '', filter: '' }
+const AGG_LABELS: Record<RollupDef['agg'], string> = { count: 'Count records', sum: 'Sum of', min: 'Smallest', max: 'Largest', avg: 'Average of' }
 
 // "value | Label" per line <-> [{value, label}]
 const optionsToText = (options: Option[]) => options.map((o) => (o.label === o.value ? o.value : `${o.value} | ${o.label}`)).join('\n')
@@ -45,6 +51,9 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
 
   const locked = !!field && page.record_count > 0 // key and type are fixed once records exist
   const typeSpec = schema.types.find((t) => t.value === d.type)!
+  const computed = typeSpec.computed // formulas and summaries: calculated by the server
+  const isRollup = typeSpec.rollup
+  const [showConditions, setShowConditions] = useState(!!(field?.visible_when || field?.required_when || field?.readonly_when))
   const validatorSpecs = typeSpec.validators.map((name) => schema.validators.find((v) => v.name === name)!).filter(Boolean)
   const options = typeSpec.needs_options ? textToOptions(optionsText) : []
 
@@ -63,7 +72,11 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
     const spec = schema.types.find((t) => t.value === type)!
     // keep only the validators the new type understands
     const validators = Object.fromEntries(Object.entries(d.validators).filter(([k]) => spec.validators.includes(k)))
-    setD((old) => ({ ...old, type, validators, default: null, reference_page: spec.needs_reference ? old.reference_page : null }))
+    setD((old) => ({
+      ...old, type, validators, default: null, reference_page: spec.needs_reference ? old.reference_page : null,
+      result_type: spec.computed && !spec.rollup ? old.result_type || 'decimal' : '',
+      rollup: spec.rollup ? old.rollup ?? NEW_ROLLUP : null,
+    }))
     setSample(null)
   }
 
@@ -76,7 +89,7 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
     setBusy(true)
     setErrors({})
     setError(null)
-    const defaultValue = d.type === 'reference' ? null : toPayload([preview], { [d.key]: toFormValue(preview, d.default) })[d.key]
+    const defaultValue = d.type === 'reference' || computed ? null : toPayload([preview], { [d.key]: toFormValue(preview, d.default) })[d.key]
     const body = { ...d, options, default: defaultValue }
     try {
       if (field) await api.patch(`/fields/${field.id}/`, body)
@@ -141,6 +154,41 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
         </label>
       )}
 
+      {isRollup && (
+        <RollupEditor page={page} pages={pages} draft={d} error={errors.rollup ?? errors.reference_page}
+          setSource={(slug) => set('reference_page', slug)} setRollup={(r) => set('rollup', r)}
+          places={d.validators.decimal_places as number | undefined} setPlaces={(n) => setValidator('decimal_places', n)} />
+      )}
+
+      {computed && !isRollup && (
+        <fieldset className="validator-box">
+          <legend>Formula</legend>
+          <ExpressionInput label="Calculate as *" value={d.expression} onChange={(v) => set('expression', v)} page={page.slug} rows={2}
+            placeholder="quantity * product.price * (1 - coalesce(discount, 0) / 100)" error={errors.expression}
+            hint="Use field keys; read a linked record's field with a dot (customer.segment). Recalculated and stored on every save." />
+          <div className="ui-form-row">
+            <label className="ui-field">
+              <span>Result</span>
+              <select className="ui-control" value={d.result_type || 'decimal'} onChange={(e) => set('result_type', e.target.value as Draft['result_type'])}>
+                {schema.result_types.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(d.result_type || 'decimal') === 'decimal' && (
+              <label className="ui-field">
+                <span>Round to decimal places</span>
+                <input className="ui-control" type="number" min={0} max={10} value={String(d.validators.decimal_places ?? '')}
+                  onChange={(e) => setValidator('decimal_places', e.target.value === '' ? null : Number(e.target.value))} />
+              </label>
+            )}
+          </div>
+          <FunctionList functions={schema.functions} />
+        </fieldset>
+      )}
+
       {typeSpec.needs_options && (
         <label className="ui-field">
           <span>Options * (one per line, "value | Label" or just a value)</span>
@@ -183,7 +231,7 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
       </div>
 
       <div className="check-row">
-        {d.type !== 'boolean' && (
+        {d.type !== 'boolean' && !computed && (
           <label className="ui-check">
             <input type="checkbox" checked={d.required} onChange={(e) => set('required', e.target.checked)} />
             Required
@@ -195,7 +243,31 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
         </label>
       </div>
 
-      {validatorSpecs.length > 0 && (
+      <div className="validator-box">
+        <button type="button" className="btn btn-sm" aria-expanded={showConditions} onClick={() => setShowConditions((x) => !x)}>
+          {showConditions ? '▾' : '▸'} Conditions {d.visible_when || d.required_when || d.readonly_when ? '(set)' : ''}
+        </button>
+        {showConditions && (
+          <div>
+            <p className="ui-hint">
+              Expressions over this record's fields, e.g. <span className="mono">delivery == "express"</span>,{' '}
+              <span className="mono">status != "draft"</span>, <span className="mono">total &gt; 1000 and me.role == "member"</span>. Leave empty for “always”.
+            </p>
+            <ExpressionInput label="Show only when" value={d.visible_when} onChange={(v) => set('visible_when', v)} page={page.slug}
+              error={errors.visible_when} hint="Hidden fields are not checked and keep their stored value." />
+            {!computed && (
+              <>
+                <ExpressionInput label="Required when" value={d.required_when} onChange={(v) => set('required_when', v)} page={page.slug}
+                  error={errors.required_when} />
+                <ExpressionInput label="Read-only when" value={d.readonly_when} onChange={(v) => set('readonly_when', v)} page={page.slug}
+                  error={errors.readonly_when} hint="People can't change it then; formulas and the workflow still can." />
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {validatorSpecs.length > 0 && !computed && (
         <fieldset className="validator-box">
           <legend>Validation rules</legend>
           <div className="validator-grid">
@@ -208,7 +280,7 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
         </fieldset>
       )}
 
-      {d.type !== 'reference' && (
+      {d.type !== 'reference' && !computed && (
         <div className="validator-box">
           <p className="dform-legend">Default value for new records</p>
           <DynamicForm
@@ -220,7 +292,7 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
         </div>
       )}
 
-      {d.type !== 'reference' && d.key && (
+      {d.type !== 'reference' && !computed && d.key && (
         <div className="validator-box try-box">
           <p className="dform-legend">Try it: type a value to check it against the rules</p>
           <DynamicForm
@@ -263,7 +335,7 @@ function ValidatorInput({ spec, value, onChange, hidden }: { spec: ValidatorSpec
     return raw
   }
   return (
-    <label className={`ui-field ${spec.kind === 'regex' || spec.kind === 'string' || spec.kind === 'list' ? 'is-wide' : ''}`}>
+    <label className={`ui-field ${['regex', 'string', 'list', 'extensions'].includes(spec.kind) ? 'is-wide' : ''}`}>
       <span>{spec.label}</span>
       <input
         className={`ui-control ${spec.kind === 'regex' ? 'mono' : ''}`}
@@ -274,5 +346,111 @@ function ValidatorInput({ spec, value, onChange, hidden }: { spec: ValidatorSpec
       />
       {spec.help && <small className="ui-hint">{spec.help}</small>}
     </label>
+  )
+}
+
+function FunctionList({ functions }: { functions: Schema['functions'] }) {
+  return (
+    <details>
+      <summary className="ui-hint">Functions you can use</summary>
+      <p className="fn-list">
+        {functions.map((f) => (
+          <span key={f.name} className="ui-badge is-muted mono" title={f.help}>
+            {f.name}()
+          </span>
+        ))}
+      </p>
+    </details>
+  )
+}
+
+// "Summary of linked records": count / sum / ... of another page's records that link to this one,
+// e.g. Spare parts → On hand = sum of Stock moves.qty where Stock moves.part is this part
+function RollupEditor({ page, pages, draft, error, setSource, setRollup, places, setPlaces }: {
+  page: PageDef
+  pages: PageDef[]
+  draft: Draft
+  error?: string
+  setSource: (slug: string | null) => void
+  setRollup: (r: RollupDef) => void
+  places?: number
+  setPlaces: (n: number | null) => void
+}) {
+  const r = draft.rollup ?? NEW_ROLLUP
+  const source = useGet<PageDef>(draft.reference_page ? `/pages/${draft.reference_page}/` : '')
+  const fields = source.data?.fields ?? []
+  const links = fields.filter((f) => f.type === 'reference' && f.reference_page === page.slug)
+  const numbers = fields.filter((f) => ['integer', 'decimal'].includes(f.type) || (['computed', 'rollup'].includes(f.type) && ['integer', 'decimal', ''].includes(f.result_type)))
+  const set = (patch: Partial<RollupDef>) => setRollup({ ...r, ...patch })
+
+  return (
+    <fieldset className="validator-box">
+      <legend>Summary</legend>
+      <div className="ui-form-row">
+        <label className="ui-field">
+          <span>Records of page *</span>
+          <select className="ui-control" value={draft.reference_page ?? ''} onChange={(e) => {
+            setSource(e.target.value || null)
+            setRollup({ ...NEW_ROLLUP, agg: r.agg })
+          }}>
+            <option value="">— pick a page —</option>
+            {pages.map((p) => (
+              <option key={p.slug} value={p.slug}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="ui-field">
+          <span>Linked through *</span>
+          <select className="ui-control" value={r.link} disabled={!draft.reference_page} onChange={(e) => set({ link: e.target.value })}>
+            <option value="">— its link to {page.title} —</option>
+            {links.map((f) => (
+              <option key={f.key} value={f.key}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+          {draft.reference_page && source.data && links.length === 0 && (
+            <small className="dform-error">{source.data.title} has no field linking to {page.title}. Add one there first.</small>
+          )}
+        </label>
+      </div>
+      <div className="ui-form-row">
+        <label className="ui-field">
+          <span>Calculate</span>
+          <select className="ui-control" value={r.agg} onChange={(e) => set({ agg: e.target.value as RollupDef['agg'] })}>
+            {(Object.keys(AGG_LABELS) as RollupDef['agg'][]).map((a) => (
+              <option key={a} value={a}>
+                {AGG_LABELS[a]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {r.agg !== 'count' && (
+          <label className="ui-field">
+            <span>Number field *</span>
+            <select className="ui-control" value={r.field} onChange={(e) => set({ field: e.target.value })}>
+              <option value="">— pick —</option>
+              {numbers.map((f) => (
+                <option key={f.key} value={f.key}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {r.agg !== 'count' && (
+          <label className="ui-field">
+            <span>Round to decimal places</span>
+            <input className="ui-control" type="number" min={0} max={10} value={places ?? ''} onChange={(e) => setPlaces(e.target.value === '' ? null : Number(e.target.value))} />
+          </label>
+        )}
+      </div>
+      <ExpressionInput label="Only records where (optional)" value={r.filter} onChange={(v) => set({ filter: v })} page={draft.reference_page ?? undefined}
+        placeholder='direction == "out" and status != "cancelled"' hint={`Reads the fields of ${source.data?.title ?? 'that page'} and its status.`} />
+      {error && <small className="dform-error">{error}</small>}
+      <p className="ui-hint">Kept up to date whenever one of those records is added, changed or deleted.</p>
+    </fieldset>
   )
 }

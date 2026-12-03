@@ -14,14 +14,16 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export function validateValue(field: FieldDef, raw: FormValue): string | null {
+// `required` overrides field.required when the server said a condition (required_when) applies
+export function validateValue(field: FieldDef, raw: FormValue, required = field.required): string | null {
+  if (field.type === 'computed' || field.type === 'rollup') return null
   const v = field.validators as Rules
   const value = typeof raw === 'string' ? (field.type === 'textarea' ? raw.trim() : raw.trim().replace(/\s+/g, ' ')) : raw
 
   if (field.type === 'boolean') {
     return v.must_be_true && value !== true ? 'This must be checked.' : null
   }
-  if (isEmpty(value)) return field.required ? 'This field is required.' : null
+  if (isEmpty(value)) return required ? 'This field is required.' : null
 
   switch (field.type) {
     case 'text':
@@ -85,10 +87,14 @@ export function validateValue(field: FieldDef, raw: FormValue): string | null {
   }
 }
 
-export function validateAll(fields: FieldDef[], values: Record<string, FormValue>) {
+// what the server last said about the form: hidden and read-only fields are skipped, required may be conditional
+export type FormState = { hidden: Set<string>; readonly: Set<string>; required: Set<string> }
+
+export function validateAll(fields: FieldDef[], values: Record<string, FormValue>, state?: FormState) {
   const errors: Record<string, string> = {}
   for (const field of fields) {
-    const message = validateValue(field, values[field.key] ?? null)
+    if (state?.hidden.has(field.key) || state?.readonly.has(field.key)) continue
+    const message = validateValue(field, values[field.key] ?? null, field.required || !!state?.required.has(field.key))
     if (message) errors[field.key] = message
   }
   return errors
