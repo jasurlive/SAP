@@ -3,7 +3,7 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.tests import make_user
 from apps.builder.fieldtypes import check_definition
-from apps.builder.models import Field, Page
+from apps.builder.models import Field, Page, StatusProfile
 
 from .models import AuditEvent, Record
 
@@ -22,13 +22,13 @@ class RecordApiTests(APITestCase):
         self.other = make_user("otto")
         self.viewer = make_user("vic", role="viewer")
 
-        self.vendors = Page.objects.create(slug="vendors", title="Vendors", is_published=True, number_prefix="V-", title_field="name")
+        self.vendors = Page.objects.create(slug="vendors", title="Vendors", is_published=True, number_pattern="V-{seq:5}", title_field="name")
         field(self.vendors, "name", "text", 1, required=True, validators={"unique": True, "max_length": 50})
         field(self.vendors, "email", "email", 2, validators={"allowed_domains": ["example.com"]})
         field(self.vendors, "rating", "integer", 3, validators={"min_value": 1, "max_value": 5})
         field(self.vendors, "kind", "select", 4, options=["goods", "services"], default="goods")
 
-        self.invoices = Page.objects.create(slug="invoices", title="Invoices", is_published=True, workflow_enabled=True, title_field="ref")
+        self.invoices = Page.objects.create(slug="invoices", title="Invoices", is_published=True, status_profile=StatusProfile.objects.get(key="approval"), title_field="ref")
         field(self.invoices, "ref", "text", 1, required=True)
         field(self.invoices, "vendor", "reference", 2, required=True, reference_page=self.vendors)
         field(self.invoices, "amount", "decimal", 3, required=True, validators={"min_value": 0.01, "decimal_places": 2})

@@ -89,9 +89,7 @@ export default function Launchpad() {
                   <span className="tile-text">{tile.description}</span>
                   <span className="tile-foot">
                     <span className="tile-count">{tile.count}</span>
-                    {tile.workflow_enabled && tile.by_status.submitted ? (
-                      <span className="ui-badge status-badge status-submitted">{tile.by_status.submitted} to approve</span>
-                    ) : null}
+                    {tile.waiting ? <span className="ui-badge status-badge status-submitted">{tile.waiting} waiting for you</span> : null}
                   </span>
                 </Link>
               ))}

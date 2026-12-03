@@ -53,7 +53,14 @@ VALIDATORS = {
     "max_choices": {"label": "Maximum choices", "kind": "int", "help": ""},
     "must_be_true": {"label": "Must be checked", "kind": "bool", "help": "e.g. accepting terms."},
     "unique": {"label": "Unique on this page", "kind": "bool", "help": "No two records may share this value."},
+    "max_files": {"label": "Maximum files", "kind": "int", "help": "How many files one record may hold."},
+    "max_size_mb": {"label": "Maximum size per file (MB)", "kind": "int", "help": "Up to the server limit."},
+    "allowed_extensions": {"label": "Allowed file types", "kind": "extensions", "help": "Comma separated, e.g. pdf, jpg, png. Empty = common office and image files."},
 }
+
+# files people may upload when a field doesn't say otherwise (never html / svg / scripts)
+DEFAULT_EXTENSIONS = ["pdf", "png", "jpg", "jpeg", "webp", "gif", "txt", "csv", "xlsx", "xls", "docx", "doc", "odt", "ods", "zip"]
+FORBIDDEN_EXTENSIONS = {"html", "htm", "svg", "xhtml", "js", "mjs", "exe", "bat", "cmd", "sh", "php", "py", "jar", "msi", "com", "scr"}
 
 TYPES = {
     "text": {"label": "Text", "validators": ["min_length", "max_length", "pattern", "pattern_message", "unique"]},
@@ -69,9 +76,19 @@ TYPES = {
     "select": {"label": "Dropdown", "validators": [], "options": True},
     "multiselect": {"label": "Multiple choice", "validators": ["min_choices", "max_choices"], "options": True},
     "reference": {"label": "Link to another page", "validators": ["unique"], "reference": True},
+    "user": {"label": "Person (user)", "validators": []},
+    "file": {"label": "Files / photos", "validators": ["max_files", "max_size_mb", "allowed_extensions"]},
+    "computed": {"label": "Calculated (formula)", "validators": ["decimal_places"], "computed": True},
+    "rollup": {"label": "Summary of linked records", "validators": ["decimal_places"], "computed": True, "rollup": True},
 }
 
-FILTERABLE = {"select", "boolean", "reference"}  # ?field.<key>=value on the records list
+ROLLUP_AGGREGATES = ["count", "sum", "min", "max", "avg"]
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+# what a computed field's formula produces; it is stored like a field of that type
+RESULT_TYPES = ["decimal", "integer", "text", "date", "boolean"]
+
+FILTERABLE = {"select", "boolean", "reference", "user"}  # ?field.<key>=value on the records list
 NUMERIC = {"integer", "decimal"}
 
 
@@ -85,10 +102,14 @@ def describe():
                 "validators": spec["validators"],
                 "needs_options": bool(spec.get("options")),
                 "needs_reference": bool(spec.get("reference")),
+                "computed": bool(spec.get("computed")),
+                "rollup": bool(spec.get("rollup")),
             }
             for name, spec in TYPES.items()
         ],
         "validators": [{"name": name, **spec} for name, spec in VALIDATORS.items()],
+        "result_types": RESULT_TYPES,
+        "rollup_aggregates": ROLLUP_AGGREGATES,
         "limits": {"text_max": TEXT_HARD_MAX, "textarea_max": TEXTAREA_HARD_MAX, "pattern_max": PATTERN_MAX, "max_options": MAX_OPTIONS},
     }
 
@@ -137,7 +158,7 @@ def check_definition(field_type, validators, options):
         try:
             if kind == "int":
                 high = TEXTAREA_HARD_MAX if field_type == "textarea" else TEXT_HARD_MAX
-                high = {"decimal_places": 10, "min_choices": MAX_OPTIONS, "max_choices": MAX_OPTIONS}.get(name, high)
+                high = {"decimal_places": 10, "min_choices": MAX_OPTIONS, "max_choices": MAX_OPTIONS, "max_files": 50, "max_size_mb": 100}.get(name, high)
                 clean[name] = _as_int(name, value, 1 if name == "max_length" else 0, high)
             elif kind == "number":
                 clean[name] = _as_number(name, value)
@@ -162,6 +183,16 @@ def check_definition(field_type, validators, options):
                     clean[name] = date.fromisoformat(str(value)).isoformat()
                 except ValueError as exc:
                     raise FieldError(f"{VALIDATORS[name]['label']} must be a date (YYYY-MM-DD).") from exc
+            elif kind == "extensions":
+                items = value if isinstance(value, list) else str(value).split(",")
+                items = sorted({str(i).strip().lower().lstrip(".") for i in items if str(i).strip()})
+                for item in items:
+                    if not re.fullmatch(r"[a-z0-9]{1,10}", item):
+                        raise FieldError(f"{item!r} is not a file extension.")
+                    if item in FORBIDDEN_EXTENSIONS:
+                        raise FieldError(f".{item} files can't be uploaded (they could run code in a browser).")
+                if items:
+                    clean[name] = items
             elif kind == "list":
                 items = value if isinstance(value, list) else str(value).split(",")
                 items = [str(i).strip().lower().lstrip("@") for i in items if str(i).strip()]
@@ -310,6 +341,26 @@ def clean_value(field_type, value, options=()):
             raise FieldError("Pick options from the list.")
         return [v for v in allowed if v in picked]  # stable order, no duplicates
 
+    if field_type == "user":
+        if isinstance(value, bool):
+            raise FieldError("Pick a person.")
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise FieldError("Pick a person.") from exc
+
+    if field_type == "file":
+        if not isinstance(value, list):
+            raise FieldError("Upload files with the file button.")
+        ids = []
+        for item in value:
+            item = str(item).lower()
+            if not UUID_RE.match(item):
+                raise FieldError("Upload files with the file button.")
+            if item not in ids:
+                ids.append(item)
+        return ids or None
+
     if field_type == "reference":
         if isinstance(value, bool):
             raise FieldError("Pick a record.")
@@ -319,6 +370,40 @@ def clean_value(field_type, value, options=()):
             raise FieldError("Pick a record.") from exc
 
     raise FieldError(f"Unknown field type {field_type!r}.")
+
+
+def coerce_result(result_type, value, validators=None):
+    """Turn what a formula returned into the stored value of a computed field. Raises FieldError."""
+    from apps.core.expr import EvalError, _num  # noqa: PLC0415 (expr imports nothing from here)
+
+    if value is None or value == "":
+        return False if result_type == "boolean" else None
+    try:
+        if result_type == "boolean":
+            return bool(value)
+        if result_type == "text":
+            text = value if isinstance(value, str) else format(value.normalize(), "f") if isinstance(value, Decimal) else str(value)
+            return text[:TEXT_HARD_MAX]
+        if result_type == "date":
+            if isinstance(value, datetime):
+                value = timezone.localtime(value).date() if timezone.is_aware(value) else value.date()
+            if isinstance(value, date):
+                return value.isoformat()
+            return date.fromisoformat(str(value)[:10]).isoformat()
+        number = Decimal(_num(value))
+        if result_type == "integer":
+            number = number.quantize(Decimal(1), rounding="ROUND_HALF_UP")
+            if abs(number) > INTEGER_LIMIT:
+                raise FieldError("The result is too large.")
+            return int(number)
+        places = (validators or {}).get("decimal_places")
+        if places is not None:
+            number = number.quantize(Decimal(1).scaleb(-places), rounding="ROUND_HALF_UP")
+        if len(number.as_tuple().digits) > DECIMAL_MAX_DIGITS:
+            raise FieldError("The result has too many digits.")
+        return format(number if places is not None else number.normalize(), "f")
+    except (EvalError, InvalidOperation, ValueError, TypeError) as exc:
+        raise FieldError(f"The formula gave a value that isn't a {result_type}.") from exc
 
 
 def _to_date(text):
@@ -361,6 +446,9 @@ def run_validators(field_type, value, validators):
     elif field_type == "boolean":
         if v.get("must_be_true") and value is not True:
             raise FieldError("This must be checked.")
+    elif field_type == "file":
+        if "max_files" in v and len(value) > v["max_files"]:
+            raise FieldError(f"Attach at most {v['max_files']} files.")
     elif field_type == "multiselect":
         if "min_choices" in v and len(value) < v["min_choices"]:
             raise FieldError(f"Pick at least {v['min_choices']}.")

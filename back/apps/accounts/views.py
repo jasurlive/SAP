@@ -65,3 +65,17 @@ class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Creat
         if role := self.request.query_params.get("role"):
             qs = qs.filter(role=role)
         return qs
+
+
+@api_view(["GET"])
+def people(request):
+    """Everyone signed in may pick a person for a "Person" field: id and name only (no emails, no roles).
+    ?search= narrows it; ?ids=1,2 resolves stored values, inactive people included."""
+    qs = User.objects.order_by("first_name", "username")
+    if ids := request.query_params.get("ids"):
+        qs = qs.filter(pk__in=[int(i) for i in ids.split(",") if i.isdigit()][:100])
+    else:
+        qs = qs.filter(is_active=True)
+        if q := request.query_params.get("search", "").strip():
+            qs = qs.filter(Q(username__icontains=q) | Q(first_name__icontains=q) | Q(last_name__icontains=q))
+    return Response([{"id": u.pk, "name": u.display_name, "active": u.is_active} for u in qs[:50]])

@@ -90,7 +90,16 @@ export async function download(path: string, fallbackName: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+// a protected file as an object URL (for <img> previews and "open"); revoke it when done
+export async function blobUrl(path: string) {
+  const token = getToken()
+  const res = await fetch(`${API_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  if (!res.ok) throw new ApiError(res.status, `Download failed (HTTP ${res.status})`)
+  return URL.createObjectURL(await res.blob())
+}
+
 api.get = <T>(path: string, options?: Options) => api<T>(path, { ...options, method: 'GET' })
 api.post = <T>(path: string, body?: unknown, options?: Options) => api<T>(path, { ...options, method: 'POST', body })
+api.put = <T>(path: string, body?: unknown, options?: Options) => api<T>(path, { ...options, method: 'PUT', body })
 api.patch = <T>(path: string, body?: unknown, options?: Options) => api<T>(path, { ...options, method: 'PATCH', body })
 api.delete = <T>(path: string, options?: Options) => api<T>(path, { ...options, method: 'DELETE' })

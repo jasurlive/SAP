@@ -43,3 +43,6 @@ Thumbs.db
 *.log
 # local data
 *.sqlite3
+
+# uploaded record files (FILES_ROOT)
+back/uploads/

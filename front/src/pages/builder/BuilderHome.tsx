@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { FiPlus } from 'react-icons/fi'
+import { FiGrid, FiPlus } from 'react-icons/fi'
 import { useGet } from '../../hooks/GET/useGet'
 import { refreshPages, usePages } from '../../hooks/GET/usePages'
 import { pageIcon } from '../../lib/icons'
@@ -9,12 +9,14 @@ import type { Schema } from '../../lib/types'
 import Modal from '../../shared/Modal'
 import { EmptyState, ErrorState, Skeleton } from '../../shared/States'
 import PageSettingsForm from './PageSettingsForm'
+import TemplateGallery from './TemplateGallery'
 
 export default function BuilderHome() {
   const navigate = useNavigate()
   const pages = usePages()
   const schema = useGet<Schema>('/builder/schema/')
   const [creating, setCreating] = useState(false)
+  const [gallery, setGallery] = useState(false)
   const modules = [...new Set((pages.data ?? []).map((p) => p.module).filter(Boolean))]
 
   return (
@@ -24,6 +26,9 @@ export default function BuilderHome() {
           <h1 className="page-title">Page builder</h1>
           <p className="ui-muted">Design the screens your team fills in: fields, validation rules, numbering and approvals.</p>
         </div>
+        <button type="button" className="btn" onClick={() => setGallery(true)}>
+          <FiGrid /> App templates
+        </button>
         <button type="button" className="btn btn-primary" onClick={() => setCreating(true)} disabled={!schema.data}>
           <FiPlus /> New page
         </button>
@@ -66,7 +71,7 @@ export default function BuilderHome() {
                   </td>
                   <td>{p.module || '—'}</td>
                   <td className="is-num">{p.record_count}</td>
-                  <td>{p.workflow_enabled ? 'Approval' : '—'}</td>
+                  <td>{p.status_profile}</td>
                   <td>{p.is_published ? <span className="ui-badge status-badge status-approved">published</span> : <span className="ui-badge is-muted">draft</span>}</td>
                   <td className="ui-muted">{timeAgo(p.updated)}</td>
                 </tr>
@@ -76,10 +81,13 @@ export default function BuilderHome() {
         </div>
       )}
 
+      <Modal open={gallery} onClose={() => setGallery(false)} title="App templates" wide>
+        {gallery && <TemplateGallery />}
+      </Modal>
+
       <Modal open={creating} onClose={() => setCreating(false)} title="New page">
         {schema.data && (
           <PageSettingsForm
-            icons={schema.data.icons}
             modules={modules}
             onCancel={() => setCreating(false)}
             onSaved={(page) => {

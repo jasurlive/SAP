@@ -1,0 +1,1732 @@
+{
+ "format": 1,
+ "key": "repair_lab",
+ "title": "Train parts repair laboratory",
+ "description": "Units with lifelong repair history, repair cases with cost and savings, spare-parts ledger with live stock, tools with calibration, lab expenses. Built only from page-builder parts: change anything afterwards.",
+ "workflows": [
+  {
+   "key": "unit_lifecycle",
+   "label": "Unit lifecycle (repair lab)",
+   "description": "Received → diagnosis → repair → QC → ready → trial → in service, or scrapped.",
+   "statuses": [
+    {
+     "key": "received",
+     "label": "Received",
+     "category": "open",
+     "color": "#6b7a90",
+     "is_initial": true
+    },
+    {
+     "key": "diagnosis",
+     "label": "Diagnosis",
+     "category": "active",
+     "color": "#7c5cc4"
+    },
+    {
+     "key": "in_repair",
+     "label": "In repair",
+     "category": "active",
+     "color": "#2f6fd1"
+    },
+    {
+     "key": "waiting_parts",
+     "label": "Waiting for parts",
+     "category": "active",
+     "color": "#d97a1a"
+    },
+    {
+     "key": "external",
+     "label": "At external contractor",
+     "category": "active",
+     "color": "#9a6b3c"
+    },
+    {
+     "key": "qc",
+     "label": "QC / testing",
+     "category": "active",
+     "color": "#c98a12"
+    },
+    {
+     "key": "ready",
+     "label": "Ready",
+     "category": "active",
+     "color": "#1f9d8b"
+    },
+    {
+     "key": "trial",
+     "label": "Trial in production",
+     "category": "active",
+     "color": "#3c8fd6"
+    },
+    {
+     "key": "in_service",
+     "label": "In service",
+     "category": "done",
+     "color": "#2f8a55",
+     "owner_can_edit": false,
+     "allow_delete": false
+    },
+    {
+     "key": "nff",
+     "label": "No fault found",
+     "category": "done",
+     "color": "#5e8a6e"
+    },
+    {
+     "key": "scrapped",
+     "label": "Scrapped",
+     "category": "cancelled",
+     "color": "#b23b3b",
+     "locks_record": true,
+     "allow_delete": false,
+     "owner_can_edit": false
+    }
+   ],
+   "transitions": [
+    {
+     "key": "start_diagnosis",
+     "label": "Start diagnosis",
+     "source": "received",
+     "target": "diagnosis",
+     "style": "primary"
+    },
+    {
+     "key": "start_repair",
+     "label": "Start repair",
+     "source": "diagnosis",
+     "target": "in_repair",
+     "style": "primary"
+    },
+    {
+     "key": "no_fault",
+     "label": "No fault found",
+     "source": "diagnosis",
+     "target": "nff"
+    },
+    {
+     "key": "wait_parts",
+     "label": "Wait for parts",
+     "source": "in_repair",
+     "target": "waiting_parts",
+     "require_note": true
+    },
+    {
+     "key": "parts_arrived",
+     "label": "Parts arrived",
+     "source": "waiting_parts",
+     "target": "in_repair",
+     "style": "primary"
+    },
+    {
+     "key": "send_external",
+     "label": "Send to contractor",
+     "source": "in_repair",
+     "target": "external",
+     "require_note": true
+    },
+    {
+     "key": "back_from_external",
+     "label": "Back from contractor",
+     "source": "external",
+     "target": "qc"
+    },
+    {
+     "key": "to_qc",
+     "label": "Send to QC",
+     "source": "in_repair",
+     "target": "qc",
+     "style": "primary"
+    },
+    {
+     "key": "qc_pass",
+     "label": "QC passed",
+     "source": "qc",
+     "target": "ready",
+     "style": "primary"
+    },
+    {
+     "key": "qc_fail",
+     "label": "QC failed (rework)",
+     "source": "qc",
+     "target": "in_repair",
+     "require_note": true,
+     "style": "danger"
+    },
+    {
+     "key": "start_trial",
+     "label": "Start trial",
+     "source": "ready",
+     "target": "trial",
+     "required_fields": [
+      "trial_start",
+      "trial_train"
+     ]
+    },
+    {
+     "key": "trial_passed",
+     "label": "Trial passed",
+     "source": "trial",
+     "target": "in_service",
+     "min_role": "manager",
+     "style": "primary",
+     "required_fields": [
+      "in_service_since"
+     ]
+    },
+    {
+     "key": "trial_failed",
+     "label": "Trial failed",
+     "source": "trial",
+     "target": "received",
+     "require_note": true,
+     "style": "danger"
+    },
+    {
+     "key": "to_service",
+     "label": "Hand over to production",
+     "source": "ready",
+     "target": "in_service",
+     "min_role": "manager",
+     "style": "primary",
+     "required_fields": [
+      "in_service_since",
+      "installed_on"
+     ],
+     "confirm_text": "Hand {serial} over to production?"
+    },
+    {
+     "key": "nff_return",
+     "label": "Return to service",
+     "source": "nff",
+     "target": "in_service",
+     "min_role": "manager",
+     "required_fields": [
+      "in_service_since"
+     ]
+    },
+    {
+     "key": "back_to_lab",
+     "label": "Back to lab (failure)",
+     "source": "in_service",
+     "target": "received",
+     "require_note": true,
+     "style": "danger"
+    },
+    {
+     "key": "scrap",
+     "label": "Scrap",
+     "source": null,
+     "target": "scrapped",
+     "min_role": "manager",
+     "require_note": true,
+     "style": "danger",
+     "confirm_text": "Scrap {serial}? Only an admin can bring it back."
+    },
+    {
+     "key": "unscrap",
+     "label": "Undo scrap",
+     "source": "scrapped",
+     "target": "received",
+     "min_role": "admin",
+     "require_note": true
+    }
+   ]
+  },
+  {
+   "key": "repair_case",
+   "label": "Repair case",
+   "description": "Open → testing → done; a done repair that fails again is marked 'didn't hold' and its savings drop out.",
+   "statuses": [
+    {
+     "key": "open",
+     "label": "Open",
+     "category": "open",
+     "color": "#2f6fd1",
+     "is_initial": true
+    },
+    {
+     "key": "testing",
+     "label": "Testing",
+     "category": "active",
+     "color": "#c98a12"
+    },
+    {
+     "key": "done",
+     "label": "Done",
+     "category": "done",
+     "color": "#2f8a55",
+     "locks_record": true,
+     "allow_delete": false,
+     "owner_can_edit": false
+    },
+    {
+     "key": "failed",
+     "label": "Didn't hold",
+     "category": "cancelled",
+     "color": "#b23b3b",
+     "locks_record": true,
+     "allow_delete": false,
+     "owner_can_edit": false
+    },
+    {
+     "key": "cancelled",
+     "label": "Cancelled",
+     "category": "cancelled",
+     "color": "#7c8591",
+     "locks_record": true
+    }
+   ],
+   "transitions": [
+    {
+     "key": "to_testing",
+     "label": "Send to testing",
+     "source": "open",
+     "target": "testing",
+     "style": "primary"
+    },
+    {
+     "key": "testing_ok",
+     "label": "Close as done",
+     "source": "testing",
+     "target": "done",
+     "style": "primary",
+     "validate": true,
+     "required_fields": [
+      "finished_on",
+      "work_hours"
+     ]
+    },
+    {
+     "key": "testing_fail",
+     "label": "Back to repair",
+     "source": "testing",
+     "target": "open",
+     "require_note": true,
+     "style": "danger"
+    },
+    {
+     "key": "didnt_hold",
+     "label": "Repair didn't hold",
+     "source": "done",
+     "target": "failed",
+     "min_role": "manager",
+     "require_note": true,
+     "style": "danger",
+     "confirm_text": "Mark {number} as failed? Its savings stop counting."
+    },
+    {
+     "key": "cancel",
+     "label": "Cancel",
+     "source": "open",
+     "target": "cancelled",
+     "min_role": "manager",
+     "require_note": true
+    },
+    {
+     "key": "reopen",
+     "label": "Reopen",
+     "source": "done",
+     "target": "testing",
+     "min_role": "admin",
+     "require_note": true
+    }
+   ]
+  },
+  {
+   "key": "ledger",
+   "label": "Ledger (posted, never edited)",
+   "description": "Rows can only be added. Mistakes are corrected with a reversing row.",
+   "statuses": [
+    {
+     "key": "posted",
+     "label": "Posted",
+     "category": "done",
+     "color": "#2f6fd1",
+     "is_initial": true,
+     "locks_record": true,
+     "allow_delete": false,
+     "owner_can_edit": false
+    }
+   ],
+   "transitions": []
+  },
+  {
+   "key": "tool_status",
+   "label": "Tool status",
+   "statuses": [
+    {
+     "key": "available",
+     "label": "Available",
+     "category": "active",
+     "color": "#2f8a55",
+     "is_initial": true
+    },
+    {
+     "key": "in_use",
+     "label": "Checked out",
+     "category": "active",
+     "color": "#2f6fd1"
+    },
+    {
+     "key": "calibration",
+     "label": "In calibration",
+     "category": "active",
+     "color": "#c98a12"
+    },
+    {
+     "key": "under_repair",
+     "label": "Under repair",
+     "category": "active",
+     "color": "#d97a1a"
+    },
+    {
+     "key": "lost",
+     "label": "Lost",
+     "category": "cancelled",
+     "color": "#b23b3b"
+    },
+    {
+     "key": "written_off",
+     "label": "Written off",
+     "category": "cancelled",
+     "color": "#7c8591",
+     "locks_record": true,
+     "allow_delete": false
+    }
+   ],
+   "transitions": [
+    {
+     "key": "check_out",
+     "label": "Check out",
+     "source": "available",
+     "target": "in_use",
+     "style": "primary",
+     "required_fields": [
+      "holder"
+     ]
+    },
+    {
+     "key": "check_in",
+     "label": "Check in",
+     "source": "in_use",
+     "target": "available",
+     "style": "primary"
+    },
+    {
+     "key": "to_calibration",
+     "label": "Send to calibration",
+     "source": "available",
+     "target": "calibration"
+    },
+    {
+     "key": "calibrated",
+     "label": "Calibrated",
+     "source": "calibration",
+     "target": "available",
+     "style": "primary",
+     "required_fields": [
+      "last_calibration"
+     ]
+    },
+    {
+     "key": "to_repair",
+     "label": "Send to repair",
+     "source": "available",
+     "target": "under_repair",
+     "require_note": true
+    },
+    {
+     "key": "repaired",
+     "label": "Repaired",
+     "source": "under_repair",
+     "target": "available"
+    },
+    {
+     "key": "lost",
+     "label": "Report lost",
+     "source": "in_use",
+     "target": "lost",
+     "min_role": "manager",
+     "require_note": true,
+     "style": "danger"
+    },
+    {
+     "key": "found",
+     "label": "Found",
+     "source": "lost",
+     "target": "available"
+    },
+    {
+     "key": "write_off",
+     "label": "Write off",
+     "source": null,
+     "target": "written_off",
+     "min_role": "manager",
+     "require_note": true,
+     "style": "danger",
+     "confirm_text": "Write off {inv_no}?"
+    }
+   ]
+  }
+ ],
+ "pages": [
+  {
+   "slug": "train-models",
+   "title": "Train models",
+   "module": "Repair lab: catalogs",
+   "icon": "lu:LuTrainFront",
+   "number_pattern": "TM-{seq:3}",
+   "title_field": "name",
+   "description": "Talgo, Afrosiyob, ...",
+   "fields": [
+    {
+     "key": "name",
+     "label": "Model",
+     "type": "text",
+     "required": true,
+     "width": "half",
+     "validators": {
+      "unique": true,
+      "max_length": 80
+     }
+    },
+    {
+     "key": "manufacturer",
+     "label": "Manufacturer",
+     "type": "text",
+     "width": "half"
+    },
+    {
+     "key": "notes",
+     "label": "Notes",
+     "type": "textarea",
+     "show_in_list": false
+    }
+   ]
+  },
+  {
+   "slug": "part-numbers",
+   "title": "Part numbers",
+   "module": "Repair lab: catalogs",
+   "icon": "lu:LuCpu",
+   "number_pattern": "PN-{seq:4}",
+   "title_field": "name",
+   "description": "What an item is: catalog, new-item price, repair limits.",
+   "fields": [
+    {
+     "key": "part_number",
+     "label": "Part / drawing number",
+     "type": "text",
+     "required": true,
+     "width": "third",
+     "validators": {
+      "unique": true
+     }
+    },
+    {
+     "key": "name",
+     "label": "Name",
+     "type": "text",
+     "required": true,
+     "width": "third"
+    },
+    {
+     "key": "train_model",
+     "label": "Train model",
+     "type": "reference",
+     "reference_page": "train-models",
+     "width": "third"
+    },
+    {
+     "key": "system",
+     "label": "System",
+     "type": "select",
+     "options": [
+      {
+       "value": "brakes",
+       "label": "Brakes"
+      },
+      {
+       "value": "hvac",
+       "label": "HVAC"
+      },
+      {
+       "value": "converter",
+       "label": "Converter / power"
+      },
+      {
+       "value": "traction",
+       "label": "Traction"
+      },
+      {
+       "value": "doors",
+       "label": "Doors"
+      },
+      {
+       "value": "electronics",
+       "label": "Electronics / control"
+      },
+      {
+       "value": "bogie",
+       "label": "Bogie / running gear"
+      },
+      {
+       "value": "other",
+       "label": "Other"
+      }
+     ],
+     "width": "third"
+    },
+    {
+     "key": "tracking",
+     "label": "Tracking",
+     "type": "select",
+     "options": [
+      {
+       "value": "serialized",
+       "label": "Serialized (one card per unit)"
+      },
+      {
+       "value": "quantity",
+       "label": "Quantity"
+      }
+     ],
+     "default": "serialized",
+     "width": "third"
+    },
+    {
+     "key": "uom",
+     "label": "Unit of measure",
+     "type": "select",
+     "options": [
+      {
+       "value": "pcs",
+       "label": "pcs"
+      },
+      {
+       "value": "kg",
+       "label": "kg"
+      },
+      {
+       "value": "m",
+       "label": "m"
+      },
+      {
+       "value": "l",
+       "label": "l"
+      },
+      {
+       "value": "set",
+       "label": "set"
+      }
+     ],
+     "default": "pcs",
+     "width": "third"
+    },
+    {
+     "key": "replacement_price",
+     "label": "New item price (UZS)",
+     "type": "decimal",
+     "width": "third",
+     "section": "Repair rules and prices",
+     "validators": {
+      "min_value": 0,
+      "decimal_places": 2
+     },
+     "help_text": "What a new one costs. Savings = this − repair cost."
+    },
+    {
+     "key": "repeat_days",
+     "label": "Repeat-failure period (days)",
+     "type": "integer",
+     "default": 90,
+     "width": "third",
+     "section": "Repair rules and prices",
+     "validators": {
+      "min_value": 0
+     }
+    },
+    {
+     "key": "max_repairs",
+     "label": "Max repairs (empty = no limit)",
+     "type": "integer",
+     "width": "third",
+     "section": "Repair rules and prices",
+     "validators": {
+      "min_value": 1
+     }
+    },
+    {
+     "key": "max_cost_pct",
+     "label": "Replace when repairs reach % of new price",
+     "type": "integer",
+     "default": 70,
+     "width": "third",
+     "section": "Repair rules and prices",
+     "validators": {
+      "min_value": 1,
+      "max_value": 500
+     }
+    },
+    {
+     "key": "photo",
+     "label": "Photo / drawing",
+     "type": "file",
+     "show_in_list": false,
+     "validators": {
+      "allowed_extensions": [
+       "jpg",
+       "jpeg",
+       "png",
+       "webp",
+       "pdf"
+      ],
+      "max_files": 6
+     }
+    },
+    {
+     "key": "units",
+     "label": "Units",
+     "type": "rollup",
+     "reference_page": "units",
+     "rollup": {
+      "link": "part",
+      "agg": "count"
+     },
+     "section": "Totals"
+    },
+    {
+     "key": "total_repair_cost",
+     "label": "Repair cost, all units (UZS)",
+     "type": "rollup",
+     "reference_page": "units",
+     "rollup": {
+      "link": "part",
+      "agg": "sum",
+      "field": "total_repair_cost"
+     },
+     "validators": {
+      "decimal_places": 2
+     },
+     "section": "Totals"
+    },
+    {
+     "key": "total_savings",
+     "label": "Savings, all units (UZS)",
+     "type": "rollup",
+     "reference_page": "units",
+     "rollup": {
+      "link": "part",
+      "agg": "sum",
+      "field": "total_savings"
+     },
+     "validators": {
+      "decimal_places": 2
+     },
+     "section": "Totals"
+    }
+   ]
+  },
+  {
+   "slug": "spare-parts",
+   "title": "Spare parts",
+   "module": "Repair lab: stock",
+   "icon": "lu:LuBoxes",
+   "number_pattern": "SP-{seq:4}",
+   "title_field": "name",
+   "description": "Stock is the sum of the ledger, never typed in.",
+   "fields": [
+    {
+     "key": "code",
+     "label": "Code",
+     "type": "text",
+     "required": true,
+     "width": "third",
+     "validators": {
+      "unique": true
+     }
+    },
+    {
+     "key": "name",
+     "label": "Name",
+     "type": "text",
+     "required": true,
+     "width": "third"
+    },
+    {
+     "key": "uom",
+     "label": "Unit",
+     "type": "select",
+     "options": [
+      {
+       "value": "pcs",
+       "label": "pcs"
+      },
+      {
+       "value": "kg",
+       "label": "kg"
+      },
+      {
+       "value": "m",
+       "label": "m"
+      },
+      {
+       "value": "l",
+       "label": "l"
+      },
+      {
+       "value": "set",
+       "label": "set"
+      }
+     ],
+     "default": "pcs",
+     "width": "third"
+    },
+    {
+     "key": "unit_price",
+     "label": "Unit price (UZS)",
+     "type": "decimal",
+     "width": "third",
+     "validators": {
+      "min_value": 0,
+      "decimal_places": 2
+     },
+     "help_text": "Empty = cost incomplete."
+    },
+    {
+     "key": "min_stock",
+     "label": "Minimum stock",
+     "type": "decimal",
+     "default": 0,
+     "width": "third",
+     "validators": {
+      "min_value": 0
+     }
+    },
+    {
+     "key": "bin",
+     "label": "Bin / shelf",
+     "type": "text",
+     "width": "third"
+    },
+    {
+     "key": "on_hand",
+     "label": "On hand",
+     "type": "rollup",
+     "reference_page": "stock-moves",
+     "rollup": {
+      "link": "part",
+      "agg": "sum",
+      "field": "signed_qty"
+     },
+     "width": "third",
+     "help_text": "Sum of all stock moves."
+    },
+    {
+     "key": "low_stock",
+     "label": "Below minimum",
+     "type": "computed",
+     "result_type": "boolean",
+     "expression": "on_hand < coalesce(min_stock, 0)",
+     "width": "third"
+    },
+    {
+     "key": "stock_value",
+     "label": "Stock value (UZS)",
+     "type": "computed",
+     "result_type": "decimal",
+     "expression": "on_hand * unit_price",
+     "validators": {
+      "decimal_places": 2
+     },
+     "width": "third"
+    }
+   ]
+  },
+  {
+   "slug": "units",
+   "title": "Units",
+   "module": "Repair lab",
+   "icon": "lu:LuPackage",
+   "number_pattern": "U-{seq:5}",
+   "title_field": "serial",
+   "status_profile": "unit_lifecycle",
+   "description": "One lifelong card per serial number: every repair, trial and hand-over.",
+   "fields": [
+    {
+     "key": "serial",
+     "label": "Serial / inventory number",
+     "type": "text",
+     "required": true,
+     "width": "third",
+     "validators": {
+      "unique": true
+     },
+     "help_text": "No readable plate? Use an internal lab number."
+    },
+    {
+     "key": "part",
+     "label": "Part number",
+     "type": "reference",
+     "reference_page": "part-numbers",
+     "required": true,
+     "width": "third"
+    },
+    {
+     "key": "received_on",
+     "label": "Received on",
+     "type": "date",
+     "required": true,
+     "width": "third",
+     "validators": {
+      "no_future": true
+     }
+    },
+    {
+     "key": "source_train",
+     "label": "Removed from (train / car / position)",
+     "type": "text",
+     "width": "half"
+    },
+    {
+     "key": "received_from",
+     "label": "Received from (depot / person)",
+     "type": "text",
+     "width": "half"
+    },
+    {
+     "key": "defect",
+     "label": "Reported defect",
+     "type": "textarea",
+     "show_in_list": false
+    },
+    {
+     "key": "photos",
+     "label": "Photos / acts",
+     "type": "file",
+     "show_in_list": false,
+     "validators": {
+      "allowed_extensions": [
+       "jpg",
+       "jpeg",
+       "png",
+       "webp",
+       "pdf"
+      ],
+      "max_files": 6
+     }
+    },
+    {
+     "key": "trial_start",
+     "label": "Trial start",
+     "type": "date",
+     "section": "Trial",
+     "width": "third",
+     "show_in_list": false,
+     "visible_when": "status in [\"ready\", \"trial\", \"in_service\"]"
+    },
+    {
+     "key": "trial_train",
+     "label": "Trial train / car / position",
+     "type": "text",
+     "section": "Trial",
+     "width": "third",
+     "show_in_list": false,
+     "visible_when": "status in [\"ready\", \"trial\", \"in_service\"]"
+    },
+    {
+     "key": "trial_days",
+     "label": "Trial period (days)",
+     "type": "integer",
+     "default": 30,
+     "section": "Trial",
+     "width": "third",
+     "show_in_list": false,
+     "visible_when": "status in [\"ready\", \"trial\", \"in_service\"]",
+     "validators": {
+      "min_value": 1
+     }
+    },
+    {
+     "key": "trial_end",
+     "label": "Trial ends",
+     "type": "computed",
+     "result_type": "date",
+     "section": "Trial",
+     "width": "third",
+     "expression": "trial_start + days(coalesce(trial_days, 0)) if trial_start else null",
+     "visible_when": "status == \"trial\""
+    },
+    {
+     "key": "in_service_since",
+     "label": "In service since",
+     "type": "date",
+     "section": "Service",
+     "width": "third",
+     "show_in_list": false,
+     "help_text": "Set when handed over; a return within the repeat period counts as a repeat failure."
+    },
+    {
+     "key": "installed_on",
+     "label": "Installed on (train / car / position)",
+     "type": "text",
+     "section": "Service",
+     "width": "third",
+     "show_in_list": false
+    },
+    {
+     "key": "replacement_price",
+     "label": "New item price (UZS)",
+     "type": "computed",
+     "result_type": "decimal",
+     "expression": "part.replacement_price",
+     "section": "Economics",
+     "width": "third",
+     "show_in_list": false,
+     "validators": {
+      "decimal_places": 2
+     }
+    },
+    {
+     "key": "repeat_days",
+     "label": "Repeat-failure period",
+     "type": "computed",
+     "result_type": "integer",
+     "expression": "coalesce(part.repeat_days, 90)",
+     "section": "Economics",
+     "width": "third",
+     "show_in_list": false
+    },
+    {
+     "key": "repairs",
+     "label": "Repairs",
+     "type": "rollup",
+     "reference_page": "repair-cases",
+     "rollup": {
+      "link": "unit",
+      "agg": "count",
+      "filter": "status != \"cancelled\""
+     },
+     "section": "Economics",
+     "width": "third"
+    },
+    {
+     "key": "repeat_failures",
+     "label": "Repeat failures",
+     "type": "rollup",
+     "reference_page": "repair-cases",
+     "rollup": {
+      "link": "unit",
+      "agg": "count",
+      "filter": "is_repeat"
+     },
+     "section": "Economics",
+     "width": "third",
+     "show_in_list": false
+    },
+    {
+     "key": "total_repair_cost",
+     "label": "Total repair cost (UZS)",
+     "type": "rollup",
+     "reference_page": "repair-cases",
+     "rollup": {
+      "link": "unit",
+      "agg": "sum",
+      "field": "cost",
+      "filter": "status != \"cancelled\""
+     },
+     "validators": {
+      "decimal_places": 2
+     },
+     "section": "Economics",
+     "width": "third"
+    },
+    {
+     "key": "total_savings",
+     "label": "Total savings (UZS)",
+     "type": "rollup",
+     "reference_page": "repair-cases",
+     "rollup": {
+      "link": "unit",
+      "agg": "sum",
+      "field": "savings",
+      "filter": "status == \"done\""
+     },
+     "validators": {
+      "decimal_places": 2
+     },
+     "section": "Economics",
+     "width": "third",
+     "help_text": "Only repairs that held (done, not 'didn't hold')."
+    },
+    {
+     "key": "cost_ratio",
+     "label": "Repairs as % of new price",
+     "type": "computed",
+     "result_type": "decimal",
+     "section": "Economics",
+     "width": "third",
+     "show_in_list": false,
+     "expression": "round(total_repair_cost * 100 / replacement_price, 1) if replacement_price else null",
+     "validators": {
+      "decimal_places": 1
+     }
+    },
+    {
+     "key": "consider_scrap",
+     "label": "Consider scrapping",
+     "type": "computed",
+     "result_type": "boolean",
+     "section": "Economics",
+     "width": "third",
+     "expression": "(part.max_repairs != null and repairs >= part.max_repairs) or (cost_ratio != null and cost_ratio >= coalesce(part.max_cost_pct, 100))",
+     "help_text": "Repair limit or cost limit of the part number reached."
+    }
+   ]
+  },
+  {
+   "slug": "repair-cases",
+   "title": "Repair cases",
+   "module": "Repair lab",
+   "icon": "lu:LuWrench",
+   "number_pattern": "RC-{yyyy}-{seq:4}",
+   "number_reset": "yearly",
+   "title_field": "defect_short",
+   "status_profile": "repair_case",
+   "description": "One repair cycle of one unit: work, parts, cost and savings.",
+   "fields": [
+    {
+     "key": "unit",
+     "label": "Unit",
+     "type": "reference",
+     "reference_page": "units",
+     "required": true,
+     "width": "third"
+    },
+    {
+     "key": "opened_on",
+     "label": "Opened on",
+     "type": "date",
+     "required": true,
+     "width": "third",
+     "validators": {
+      "no_future": true
+     }
+    },
+    {
+     "key": "technician",
+     "label": "Technician",
+     "type": "user",
+     "required": true,
+     "width": "third"
+    },
+    {
+     "key": "defect_short",
+     "label": "Defect (short)",
+     "type": "text",
+     "required": true,
+     "width": "half",
+     "validators": {
+      "max_length": 120
+     }
+    },
+    {
+     "key": "diagnosis",
+     "label": "Diagnosis",
+     "type": "select",
+     "width": "half",
+     "options": [
+      {
+       "value": "repairable",
+       "label": "Repairable"
+      },
+      {
+       "value": "not_repairable",
+       "label": "Not repairable"
+      },
+      {
+       "value": "nff",
+       "label": "No fault found"
+      }
+     ]
+    },
+    {
+     "key": "work_done",
+     "label": "Work done",
+     "type": "textarea",
+     "show_in_list": false
+    },
+    {
+     "key": "finished_on",
+     "label": "Finished on",
+     "type": "date",
+     "width": "third",
+     "show_in_list": false
+    },
+    {
+     "key": "work_hours",
+     "label": "Work hours",
+     "type": "decimal",
+     "width": "third",
+     "validators": {
+      "min_value": 0,
+      "decimal_places": 1
+     },
+     "show_in_list": false
+    },
+    {
+     "key": "photos",
+     "label": "Photos / test protocol",
+     "type": "file",
+     "show_in_list": false,
+     "validators": {
+      "allowed_extensions": [
+       "jpg",
+       "jpeg",
+       "png",
+       "webp",
+       "pdf"
+      ],
+      "max_files": 6
+     }
+    },
+    {
+     "key": "labor_rate",
+     "label": "Labor rate (UZS / hour)",
+     "type": "decimal",
+     "default": "60000",
+     "width": "third",
+     "section": "Cost",
+     "validators": {
+      "min_value": 0,
+      "decimal_places": 2
+     },
+     "show_in_list": false
+    },
+    {
+     "key": "contractor_cost",
+     "label": "Contractor cost (UZS)",
+     "type": "decimal",
+     "width": "third",
+     "section": "Cost",
+     "validators": {
+      "min_value": 0,
+      "decimal_places": 2
+     },
+     "show_in_list": false
+    },
+    {
+     "key": "overhead_pct",
+     "label": "Overhead %",
+     "type": "decimal",
+     "default": "0",
+     "width": "third",
+     "section": "Cost",
+     "validators": {
+      "min_value": 0,
+      "max_value": 100
+     },
+     "show_in_list": false
+    },
+    {
+     "key": "parts_cost",
+     "label": "Parts used (UZS)",
+     "type": "rollup",
+     "reference_page": "stock-moves",
+     "section": "Cost",
+     "width": "third",
+     "rollup": {
+      "link": "repair_case",
+      "agg": "sum",
+      "field": "case_amount"
+     },
+     "validators": {
+      "decimal_places": 2
+     },
+     "help_text": "Issues to this case minus unused parts returned."
+    },
+    {
+     "key": "labor_cost",
+     "label": "Labor (UZS)",
+     "type": "computed",
+     "result_type": "decimal",
+     "section": "Cost",
+     "width": "third",
+     "show_in_list": false,
+     "expression": "coalesce(work_hours, 0) * coalesce(labor_rate, 0)",
+     "validators": {
+      "decimal_places": 2
+     }
+    },
+    {
+     "key": "cost",
+     "label": "Repair cost (UZS)",
+     "type": "computed",
+     "result_type": "decimal",
+     "section": "Cost",
+     "width": "third",
+     "validators": {
+      "decimal_places": 2
+     },
+     "expression": "(coalesce(parts_cost, 0) + labor_cost + coalesce(contractor_cost, 0)) * (1 + coalesce(overhead_pct, 0) / 100)"
+    },
+    {
+     "key": "replacement_price",
+     "label": "New item price (UZS)",
+     "type": "computed",
+     "result_type": "decimal",
+     "section": "Savings",
+     "width": "third",
+     "show_in_list": false,
+     "expression": "unit.replacement_price",
+     "validators": {
+      "decimal_places": 2
+     }
+    },
+    {
+     "key": "savings",
+     "label": "Savings (UZS)",
+     "type": "computed",
+     "result_type": "decimal",
+     "section": "Savings",
+     "width": "third",
+     "validators": {
+      "decimal_places": 2
+     },
+     "expression": "replacement_price - cost if replacement_price else null",
+     "help_text": "Negative = the repair cost more than a new one."
+    },
+    {
+     "key": "cost_incomplete",
+     "label": "Cost incomplete (no new price)",
+     "type": "computed",
+     "result_type": "boolean",
+     "section": "Savings",
+     "width": "third",
+     "show_in_list": false,
+     "expression": "replacement_price == null"
+    },
+    {
+     "key": "is_repeat",
+     "label": "Repeat failure",
+     "type": "computed",
+     "result_type": "boolean",
+     "section": "Savings",
+     "width": "third",
+     "expression": "unit.in_service_since != null and opened_on - unit.in_service_since <= coalesce(unit.repeat_days, 90)",
+     "help_text": "The unit came back within the repeat-failure period after its last hand-over."
+    }
+   ],
+   "rules": [
+    {
+     "condition": "finished_on == null or finished_on >= opened_on",
+     "field_key": "finished_on",
+     "message": "A repair can't finish before it was opened."
+    }
+   ]
+  },
+  {
+   "slug": "stock-moves",
+   "title": "Stock moves",
+   "module": "Repair lab: stock",
+   "icon": "lu:LuArrowLeftRight",
+   "number_pattern": "SM-{yyyy}-{seq:5}",
+   "number_reset": "yearly",
+   "title_field": "document_no",
+   "status_profile": "ledger",
+   "description": "The ledger: every receipt, issue and return. Posted rows can't change; correct with a reversing move.",
+   "fields": [
+    {
+     "key": "part",
+     "label": "Spare part",
+     "type": "reference",
+     "reference_page": "spare-parts",
+     "required": true,
+     "width": "half"
+    },
+    {
+     "key": "reason",
+     "label": "Reason",
+     "type": "select",
+     "required": true,
+     "width": "half",
+     "options": [
+      {
+       "value": "receipt",
+       "label": "Receipt (in)"
+      },
+      {
+       "value": "issue_repair",
+       "label": "Issue to a repair (out)"
+      },
+      {
+       "value": "issue_other",
+       "label": "Issue, other (out)"
+      },
+      {
+       "value": "return_unused",
+       "label": "Unused part returned (in)"
+      },
+      {
+       "value": "return_supplier",
+       "label": "Returned to supplier (out)"
+      },
+      {
+       "value": "cannibalized",
+       "label": "From a scrapped unit (in)"
+      },
+      {
+       "value": "stocktake_in",
+       "label": "Stocktake surplus (in)"
+      },
+      {
+       "value": "stocktake_out",
+       "label": "Stocktake shortage (out)"
+      }
+     ]
+    },
+    {
+     "key": "qty",
+     "label": "Quantity",
+     "type": "decimal",
+     "required": true,
+     "width": "third",
+     "validators": {
+      "min_value": 0.001,
+      "decimal_places": 3
+     }
+    },
+    {
+     "key": "repair_case",
+     "label": "Repair case",
+     "type": "reference",
+     "reference_page": "repair-cases",
+     "width": "third",
+     "visible_when": "reason in [\"issue_repair\", \"return_unused\"]",
+     "required_when": "reason in [\"issue_repair\", \"return_unused\"]"
+    },
+    {
+     "key": "document_no",
+     "label": "Document no.",
+     "type": "text",
+     "width": "third"
+    },
+    {
+     "key": "note",
+     "label": "Note",
+     "type": "text",
+     "required_when": "reason in [\"issue_other\", \"stocktake_in\", \"stocktake_out\"]"
+    },
+    {
+     "key": "direction",
+     "label": "Direction",
+     "type": "computed",
+     "result_type": "text",
+     "width": "third",
+     "expression": "\"in\" if reason in [\"receipt\", \"return_unused\", \"cannibalized\", \"stocktake_in\"] else \"out\""
+    },
+    {
+     "key": "signed_qty",
+     "label": "Change",
+     "type": "computed",
+     "result_type": "decimal",
+     "width": "third",
+     "expression": "qty if reason in [\"receipt\", \"return_unused\", \"cannibalized\", \"stocktake_in\"] else -qty"
+    },
+    {
+     "key": "amount",
+     "label": "Value (UZS)",
+     "type": "computed",
+     "result_type": "decimal",
+     "width": "third",
+     "validators": {
+      "decimal_places": 2
+     },
+     "expression": "qty * part.unit_price"
+    },
+    {
+     "key": "case_amount",
+     "label": "Cost to the repair (UZS)",
+     "type": "computed",
+     "result_type": "decimal",
+     "show_in_list": false,
+     "validators": {
+      "decimal_places": 2
+     },
+     "expression": "amount if reason == \"issue_repair\" else (-amount if reason == \"return_unused\" else 0)"
+    }
+   ],
+   "rules": [
+    {
+     "condition": "signed_qty >= 0 or coalesce(part.on_hand, 0) >= qty",
+     "field_key": "qty",
+     "message": "Not enough in stock for this issue."
+    }
+   ]
+  },
+  {
+   "slug": "tools",
+   "title": "Tools & equipment",
+   "module": "Repair lab: tools",
+   "icon": "lu:LuHammer",
+   "number_pattern": "T-{seq:4}",
+   "title_field": "name",
+   "status_profile": "tool_status",
+   "description": "Instruments, check-out and calibration.",
+   "fields": [
+    {
+     "key": "inv_no",
+     "label": "Inventory number",
+     "type": "text",
+     "required": true,
+     "width": "third",
+     "validators": {
+      "unique": true
+     }
+    },
+    {
+     "key": "name",
+     "label": "Name",
+     "type": "text",
+     "required": true,
+     "width": "third"
+    },
+    {
+     "key": "category",
+     "label": "Category",
+     "type": "select",
+     "width": "third",
+     "options": [
+      {
+       "value": "measuring",
+       "label": "Measuring instrument"
+      },
+      {
+       "value": "diagnostic",
+       "label": "Diagnostic device"
+      },
+      {
+       "value": "test_bench",
+       "label": "Test bench"
+      },
+      {
+       "value": "power",
+       "label": "Power tool"
+      },
+      {
+       "value": "hand",
+       "label": "Hand tool"
+      },
+      {
+       "value": "other",
+       "label": "Other"
+      }
+     ]
+    },
+    {
+     "key": "model",
+     "label": "Model",
+     "type": "text",
+     "width": "third",
+     "show_in_list": false
+    },
+    {
+     "key": "serial",
+     "label": "Serial",
+     "type": "text",
+     "width": "third",
+     "show_in_list": false
+    },
+    {
+     "key": "location",
+     "label": "Location",
+     "type": "text",
+     "width": "third"
+    },
+    {
+     "key": "responsible",
+     "label": "Responsible",
+     "type": "user",
+     "width": "half"
+    },
+    {
+     "key": "holder",
+     "label": "Checked out to",
+     "type": "user",
+     "width": "half",
+     "visible_when": "status == \"in_use\" or holder != null"
+    },
+    {
+     "key": "purchase_date",
+     "label": "Purchase date",
+     "type": "date",
+     "width": "third",
+     "show_in_list": false,
+     "section": "Purchase"
+    },
+    {
+     "key": "price",
+     "label": "Price (UZS)",
+     "type": "decimal",
+     "width": "third",
+     "show_in_list": false,
+     "section": "Purchase",
+     "validators": {
+      "min_value": 0,
+      "decimal_places": 2
+     }
+    },
+    {
+     "key": "calibration_required",
+     "label": "Needs calibration",
+     "type": "boolean",
+     "section": "Calibration",
+     "placeholder": "Yes, periodic calibration"
+    },
+    {
+     "key": "calibration_interval_days",
+     "label": "Interval (days)",
+     "type": "integer",
+     "width": "third",
+     "section": "Calibration",
+     "show_in_list": false,
+     "visible_when": "calibration_required",
+     "required_when": "calibration_required",
+     "validators": {
+      "min_value": 1
+     }
+    },
+    {
+     "key": "last_calibration",
+     "label": "Last calibration",
+     "type": "date",
+     "width": "third",
+     "section": "Calibration",
+     "show_in_list": false,
+     "visible_when": "calibration_required",
+     "validators": {
+      "no_future": true
+     }
+    },
+    {
+     "key": "next_calibration",
+     "label": "Next calibration due",
+     "type": "computed",
+     "result_type": "date",
+     "width": "third",
+     "section": "Calibration",
+     "visible_when": "calibration_required",
+     "expression": "last_calibration + days(calibration_interval_days) if calibration_required and last_calibration else null"
+    },
+    {
+     "key": "certificate",
+     "label": "Certificate",
+     "type": "file",
+     "section": "Calibration",
+     "show_in_list": false,
+     "visible_when": "calibration_required",
+     "validators": {
+      "allowed_extensions": [
+       "pdf",
+       "jpg",
+       "jpeg",
+       "png"
+      ],
+      "max_files": 3
+     }
+    }
+   ]
+  },
+  {
+   "slug": "lab-expenses",
+   "title": "Lab expenses",
+   "module": "Repair lab: finance",
+   "icon": "lu:LuGauge",
+   "number_pattern": "EX-{yyyy}-{seq:4}",
+   "number_reset": "yearly",
+   "title_field": "description",
+   "description": "Spend that isn't a stock move: tools, calibration, contractors, consumables.",
+   "fields": [
+    {
+     "key": "date",
+     "label": "Date",
+     "type": "date",
+     "required": true,
+     "width": "third"
+    },
+    {
+     "key": "category",
+     "label": "Category",
+     "type": "select",
+     "required": true,
+     "width": "third",
+     "options": [
+      {
+       "value": "parts_purchase",
+       "label": "Spare parts purchase"
+      },
+      {
+       "value": "tools",
+       "label": "Tools"
+      },
+      {
+       "value": "calibration",
+       "label": "Calibration"
+      },
+      {
+       "value": "contractor",
+       "label": "Contractor"
+      },
+      {
+       "value": "consumables",
+       "label": "Consumables"
+      },
+      {
+       "value": "other",
+       "label": "Other"
+      }
+     ]
+    },
+    {
+     "key": "amount",
+     "label": "Amount (UZS)",
+     "type": "decimal",
+     "required": true,
+     "width": "third",
+     "validators": {
+      "min_value": 0,
+      "decimal_places": 2
+     }
+    },
+    {
+     "key": "description",
+     "label": "Description",
+     "type": "text",
+     "required": true
+    },
+    {
+     "key": "tool",
+     "label": "Tool",
+     "type": "reference",
+     "reference_page": "tools",
+     "width": "half",
+     "visible_when": "category in [\"tools\", \"calibration\"]"
+    },
+    {
+     "key": "document",
+     "label": "Invoice / act",
+     "type": "file",
+     "validators": {
+      "allowed_extensions": [
+       "pdf",
+       "jpg",
+       "jpeg",
+       "png"
+      ],
+      "max_files": 3
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -18,11 +18,15 @@ deploy/   nginx.conf, daphne.service (systemd) for a Linux server
 
 | Area | Features |
 | --- | --- |
-| **Page builder** (admins) | Create pages (e.g. *Customers*, *Sales orders*), group them in modules, choose an icon, record number prefix (`SO-00042`), the field that names a record, publish/unpublish. Add, edit, reorder (drag & drop) and delete fields. Live preview to test the form before publishing. |
-| **13 field types** | text, long text, email, web address, phone, whole number, decimal/money, date, date+time, checkbox, dropdown, multiple choice, **link to a record on another page** (e.g. order → customer) |
+| **Page builder** (admins) | Create pages (e.g. *Customers*, *Sales orders*), group them in modules, choose an icon, a record number pattern (`SO-{yyyy}-{seq:5}` → `SO-2026-00042`, optionally restarting every year or month), the field that names a record, publish/unpublish. Add, edit, reorder (drag & drop) and delete fields. Live preview to test the form before publishing. |
+| **17 field types** | text, long text, email, web address, phone, whole number, decimal/money, date, date+time, checkbox, dropdown, multiple choice, **link to a record on another page** (e.g. order → customer), **person** (a user, e.g. technician; lists filter "assigned to me"), **files / photos** (allow-listed types, checked by content, downloaded only with a login), **calculated** (a formula such as `quantity * product.price`, stored on every save), **summary of linked records** (count / sum / min / max / average of another page's records that link here, with an optional filter: stock on hand from a ledger, repair count and total cost per unit; kept up to date on every change, summaries of summaries included) |
+| **Related records** | Every record shows the records on other pages that link to it, with "+ New" that opens their form with the link filled in (order → its lines, unit → its repair cases). |
+| **Icons** | Basic set, the whole react-icons library (Lucide, Tabler, Material, Phosphor, Font Awesome 6, … each pack loaded only when used) and your own SVG uploads, cleaned on the server and drawn in the text colour (or keeping their colours). |
+| **App templates** | Whole apps as JSON (`back/apps/builder/app_templates/`): workflows, pages, fields, formulas, summaries, rules. Install from *Page builder → App templates* or `python manage.py load_app repair_lab`; everything stays editable. Ships with a **train-parts repair laboratory** (units with lifelong history, repair cases with cost and savings, spare-parts ledger with live stock, tools with calibration, lab expenses). |
+| **Conditions and rules** | Per field: *show only when*, *required when*, *read-only when*, written in a small safe expression language (`delivery == "express"`, `total > 1000 and me.role == "member"`, `customer.segment`). Per page: rules that must hold to save (`delivery_date >= order_date`). The server evaluates everything; the form asks it while you type (`records/preview/`), so there is no JavaScript copy of the rules. |
 | **Validators** | required, min/max length, regex pattern with your own error message, min/max value, decimal places, earliest/latest date, not in past/future, allowed email domains, min/max choices, must be checked, **unique on this page** (case-insensitive), default values. A "Try it" box in the field editor checks sample values while you configure. |
 | **Records** | Search, filters (status, "mine"), sortable columns (numbers sort numerically), pagination, CSV export (Excel-safe), searchable link pickers, per-field error messages, Ctrl+S to save |
-| **Approval workflow** (per page) | draft → submitted → approved / rejected (reason required) → reopen. Who may do what is decided by the server and sent with each record. Approved records are locked. |
+| **Workflows** (editable) | Statuses and moves are data, edited in the builder's *Workflow* tab: colour, kind (open / in progress / done / cancelled), who edits or deletes in each status, locked statuses, fields that stay editable; per move: from → to, minimum role, owner only, condition, note required, fields that must be filled, confirmation text. Built in: *Simple* (one status) and *Approval* (draft → submitted → approved / rejected → reopen). Several pages can share a workflow; switching a page with records asks where each status goes. |
 | **Audit trail** | Every create, change (field by field: old → new), status move and delete is recorded with who and when; kept after a record is deleted. |
 | **Roles** | **admin** (everything, builder, users) · **manager** (edit/delete/approve any record) · **member** (create, edit own open records) · **viewer** (read only) |
 | **Data integrity** | Optimistic locking (two people editing → the second gets "reload", no silent overwrite). Writes per page are serialised, so record numbers and unique checks are race-free. Records that others link to can't be deleted. Field key/type are frozen once a page has data. |
@@ -133,13 +137,20 @@ GET    /api/users/          POST/PATCH (admin)
 GET    /api/builder/schema/                   field types, validators, icons
 GET    /api/pages/          POST (admin)      GET/PATCH/DELETE /api/pages/<slug>/ (?force=true deletes its records)
 POST   /api/pages/<slug>/fields/              POST /api/pages/<slug>/fields/reorder/  {"order": [ids]}
-PATCH  /api/fields/<id>/    DELETE /api/fields/<id>/
+PATCH  /api/fields/<id>/    DELETE /api/fields/<id>/      (refused while expressions or workflows use the field)
+GET    /api/pages/<slug>/rules/   POST    PATCH/DELETE /api/rules/<id>/   {"condition", "message", "field_key", "applies_on"}
+GET    /api/status-profiles/      POST    GET/PUT/DELETE /api/status-profiles/<key>/   (statuses + transitions as a whole)
+POST   /api/builder/check-expression/         {"expression", "page"} -> {"ok", "error", "sample"}
+GET    /api/builder/templates/    POST /api/builder/templates/<key>/install/
+GET    /api/icons/   POST (multipart "file")   PATCH/DELETE /api/icons/<id>/
+POST   /api/pages/<slug>/files/  (multipart "file", "field")   GET /api/files/<id>/      GET /api/people/
 
 GET    /api/pages/<slug>/records/             ?search= &status= &mine=true &field.<key>=v &ordering=-amount &page=
 POST   /api/pages/<slug>/records/             {"data": {...}}
 GET    /api/pages/<slug>/records/<id>/        PATCH {"data": {...}, "version": 3}   DELETE
-POST   /api/pages/<slug>/records/<id>/transition/   {"to": "approved", "note": "", "version": 3}
-GET    /api/pages/<slug>/records/<id>/history/
+POST   /api/pages/<slug>/records/<id>/transition/   {"transition": "approve", "note": "", "version": 3}
+POST   /api/pages/<slug>/records/preview/     {"data": {...}, "id"?} -> errors, computed values, hidden / read-only / required
+GET    /api/pages/<slug>/records/<id>/history/   GET .../records/<id>/related/
 GET    /api/pages/<slug>/records/export/      CSV       GET .../records/lookup/?search=  (link pickers)
 
 GET    /api/dashboard/      GET /api/health/      GET /api/meta/

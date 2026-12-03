@@ -1,24 +1,46 @@
 import { useState, type FormEvent } from 'react'
+import { useGet } from '../../hooks/GET/useGet'
 import { api, errorText, fieldErrors } from '../../lib/api'
 import { slugFromTitle } from '../../lib/fields'
-import { pageIcon } from '../../lib/icons'
-import type { PageDef } from '../../lib/types'
+import IconPicker from '../../components/icons/IconPicker'
+import type { PageDef, StatusProfile } from '../../lib/types'
 
-type Values = Pick<PageDef, 'title' | 'slug' | 'description' | 'module' | 'icon' | 'number_prefix' | 'workflow_enabled' | 'is_published' | 'title_field'>
+type Values = Pick<PageDef, 'title' | 'slug' | 'description' | 'module' | 'icon' | 'number_pattern' | 'number_reset' | 'status_profile' | 'is_published' | 'title_field'>
 
 const EMPTY: Values = {
-  title: '', slug: '', description: '', module: '', icon: 'grid', number_prefix: '', workflow_enabled: false, is_published: false, title_field: '',
+  title: '', slug: '', description: '', module: '', icon: 'grid', number_pattern: '{seq:5}', number_reset: 'never',
+  status_profile: 'simple', is_published: false, title_field: '',
+}
+
+// what a number looks like with this pattern (the server formats the real ones, back/apps/builder/numbering.py)
+function exampleNumber(pattern: string, seq = 1) {
+  const now = new Date()
+  return pattern.replace(/\{([a-z]+)(?::(\d+))?\}/g, (all, name: string, width?: string) => {
+    if (name === 'seq') return width ? String(seq).padStart(Number(width), '0') : String(seq)
+    if (name === 'yyyy') return String(now.getFullYear())
+    if (name === 'yy') return String(now.getFullYear() % 100).padStart(2, '0')
+    if (name === 'mm') return String(now.getMonth() + 1).padStart(2, '0')
+    if (name === 'page') return 'PAGE'
+    return all
+  })
 }
 
 // create a page (no `page`) or edit its settings
-export default function PageSettingsForm({ page, icons, modules, onSaved, onCancel }: {
+export default function PageSettingsForm({ page, modules, onSaved, onCancel }: {
   page?: PageDef
-  icons: string[]
   modules: string[]
   onSaved: (page: PageDef) => void
   onCancel?: () => void
 }) {
   const [v, setV] = useState<Values>(() => (page ? { ...EMPTY, ...page } : EMPTY))
+  const [statusMap, setStatusMap] = useState<Record<string, string>>({})
+  const profiles = useGet<StatusProfile[]>('/status-profiles/')
+  const chosen = profiles.data?.find((p) => p.key === v.status_profile)
+  // switching workflow: records in statuses the new one lacks need a new status
+  const counts = page?.status_counts ?? {}
+  const unmapped = page && chosen && v.status_profile !== page.status_profile
+    ? Object.entries(counts).filter(([key]) => !chosen.statuses.some((s) => s.key === key))
+    : []
   const [slugTouched, setSlugTouched] = useState(!!page)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
@@ -33,7 +55,8 @@ export default function PageSettingsForm({ page, icons, modules, onSaved, onCanc
     setErrors({})
     setError(null)
     try {
-      const saved = page ? await api.patch<PageDef>(`/pages/${page.slug}/`, v) : await api.post<PageDef>('/pages/', v)
+      const body = unmapped.length ? { ...v, status_map: statusMap } : v
+      const saved = page ? await api.patch<PageDef>(`/pages/${page.slug}/`, body) : await api.post<PageDef>('/pages/', body)
       onSaved(saved)
     } catch (err) {
       setErrors(fieldErrors(err))
@@ -79,10 +102,23 @@ export default function PageSettingsForm({ page, icons, modules, onSaved, onCanc
             ))}
           </datalist>
         </label>
+      </div>
+      <div className="ui-form-row">
         <label className="ui-field">
-          <span>Number prefix</span>
-          <input className="ui-control mono" maxLength={10} placeholder="SO-" value={v.number_prefix} onChange={(e) => set('number_prefix', e.target.value)} />
-          <small className="ui-hint">Records: {v.number_prefix}00001</small>
+          <span>Record numbers</span>
+          <input className="ui-control mono" maxLength={60} placeholder="SO-{yyyy}-{seq:5}" value={v.number_pattern} onChange={(e) => set('number_pattern', e.target.value)} />
+          <small className="ui-hint">
+            Next: <span className="mono">{exampleNumber(v.number_pattern)}</span> · tokens {'{seq:5}'} {'{yyyy}'} {'{yy}'} {'{mm}'} {'{page}'}. Existing records keep their numbers.
+          </small>
+          {err('number_pattern')}
+        </label>
+        <label className="ui-field">
+          <span>Start again from 1</span>
+          <select className="ui-control" value={v.number_reset} onChange={(e) => set('number_reset', e.target.value as Values['number_reset'])}>
+            <option value="never">Never</option>
+            <option value="yearly">Every year (needs {'{yyyy}'})</option>
+            <option value="monthly">Every month (needs {'{yyyy}'} and {'{mm}'})</option>
+          </select>
         </label>
       </div>
       {page && (
@@ -102,18 +138,42 @@ export default function PageSettingsForm({ page, icons, modules, onSaved, onCanc
       )}
       <div className="ui-field">
         <span>Icon</span>
-        <div className="icon-picker" role="radiogroup" aria-label="Icon">
-          {icons.map((name) => (
-            <button key={name} type="button" role="radio" aria-checked={v.icon === name} title={name} className="icon-option" onClick={() => set('icon', name)}>
-              {pageIcon(name)}
-            </button>
-          ))}
-        </div>
+        <IconPicker value={v.icon} onChange={(icon) => set('icon', icon)} />
+        {err('icon')}
       </div>
-      <label className="ui-check">
-        <input type="checkbox" checked={v.workflow_enabled} onChange={(e) => set('workflow_enabled', e.target.checked)} />
-        Approval workflow (draft → submitted → approved / rejected)
+      <label className="ui-field">
+        <span>Workflow</span>
+        <select className="ui-control" value={v.status_profile} onChange={(e) => set('status_profile', e.target.value)}>
+          {(profiles.data ?? [{ key: v.status_profile, label: v.status_profile, statuses: [] } as unknown as StatusProfile]).map((p) => (
+            <option key={p.key} value={p.key}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+        {chosen && <small className="ui-hint">{chosen.statuses.map((s) => s.label).join(' → ')}. Edit workflows in the Workflow tab.</small>}
+        {err('status_profile')}
       </label>
+      {unmapped.length > 0 && chosen && (
+        <fieldset className="validator-box">
+          <legend>Move existing records to the new workflow</legend>
+          {unmapped.map(([key, n]) => (
+            <label key={key} className="ui-field">
+              <span>
+                {n} record{n === 1 ? '' : 's'} in “{key}” go to
+              </span>
+              <select className="ui-control" value={statusMap[key] ?? ''} onChange={(e) => setStatusMap((m) => ({ ...m, [key]: e.target.value }))}>
+                <option value="">— pick a status —</option>
+                {chosen.statuses.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          {err('status_map')}
+        </fieldset>
+      )}
       <label className="ui-check">
         <input type="checkbox" checked={v.is_published} onChange={(e) => set('is_published', e.target.checked)} />
         Published (visible to everyone, not only admins)
@@ -124,7 +184,7 @@ export default function PageSettingsForm({ page, icons, modules, onSaved, onCanc
             Cancel
           </button>
         )}
-        <button className="btn btn-primary" disabled={busy || !v.title.trim() || !v.slug}>
+        <button className="btn btn-primary" disabled={busy || !v.title.trim() || !v.slug || unmapped.some(([key]) => !statusMap[key])}>
           {busy ? 'Saving…' : page ? 'Save settings' : 'Create page'}
         </button>
       </div>

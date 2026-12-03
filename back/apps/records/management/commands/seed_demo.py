@@ -1,16 +1,18 @@
-# python manage.py seed_demo   -> three linked demo pages (Customers, Products, Sales orders) with a few records
+# python manage.py seed_demo   -> three linked demo pages (Customers, Products, Sales orders) with a few records.
+# Sales orders show the configurable parts: the approval workflow, numbers like SO-2026-00001 that restart
+# every year, a field shown only for delivery, a calculated total and a cross-field rule.
 # safe to run twice: pages that already exist are left alone. Delete them in the builder when you're done.
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.builder.fieldtypes import check_definition
-from apps.builder.models import Field, Page
+from apps.builder.models import Field, Page, Rule, StatusProfile
 from apps.records import services
 
 PAGES = [
     {
-        "page": {"slug": "customers", "title": "Customers", "module": "Sales", "icon": "users", "number_prefix": "C-",
+        "page": {"slug": "customers", "title": "Customers", "module": "Sales", "icon": "users", "number_pattern": "C-{seq:5}",
                  "description": "Companies we sell to.", "title_field": "name"},
         "fields": [
             {"key": "name", "label": "Company name", "type": "text", "required": True, "width": "half",
@@ -33,7 +35,7 @@ PAGES = [
         ],
     },
     {
-        "page": {"slug": "products", "title": "Products", "module": "Inventory", "icon": "package", "number_prefix": "P-",
+        "page": {"slug": "products", "title": "Products", "module": "Inventory", "icon": "package", "number_pattern": "P-{seq:5}",
                  "description": "What we sell and what it costs.", "title_field": "name"},
         "fields": [
             {"key": "sku", "label": "SKU", "type": "text", "required": True, "width": "third",
@@ -53,8 +55,9 @@ PAGES = [
         ],
     },
     {
-        "page": {"slug": "sales-orders", "title": "Sales orders", "module": "Sales", "icon": "cart", "number_prefix": "SO-",
-                 "description": "Orders that go through approval.", "title_field": "reference", "workflow_enabled": True},
+        "page": {"slug": "sales-orders", "title": "Sales orders", "module": "Sales", "icon": "cart", "number_pattern": "SO-{yyyy}-{seq:5}",
+                 "number_reset": "yearly", "description": "Orders that go through approval.", "title_field": "reference",
+                 "status_profile": "approval"},
         "fields": [
             {"key": "reference", "label": "Customer reference", "type": "text", "required": True, "width": "half",
              "section": "Order", "validators": {"max_length": 40}},
@@ -69,6 +72,12 @@ PAGES = [
              "validators": {"min_value": 0, "max_value": 50, "decimal_places": 1}},
             {"key": "delivery", "label": "Delivery", "type": "select", "width": "third", "section": "Lines",
              "options": [{"value": "pickup", "label": "Pickup"}, {"value": "standard", "label": "Standard"}, {"value": "express", "label": "Express"}]},
+            {"key": "address", "label": "Delivery address", "type": "textarea", "show_in_list": False, "section": "Lines",
+             "visible_when": 'delivery != "pickup"', "required_when": 'delivery == "express"',
+             "help_text": "Hidden for pickup; required for express delivery."},
+            {"key": "total", "label": "Total", "type": "computed", "result_type": "decimal", "width": "half", "section": "Lines",
+             "expression": "quantity * product.price * (1 - coalesce(discount, 0) / 100)", "validators": {"decimal_places": 2},
+             "help_text": "Quantity × unit price, minus the discount."},
             {"key": "channels", "label": "Notify via", "type": "multiselect", "show_in_list": False, "section": "Follow-up",
              "options": [{"value": "email", "label": "Email"}, {"value": "sms", "label": "SMS"}, {"value": "phone", "label": "Phone call"}],
              "validators": {"max_choices": 2}},
@@ -76,6 +85,10 @@ PAGES = [
              "validators": {"must_be_true": True}},
         ],
         "records": [],
+        "rules": [
+            {"condition": 'coalesce(discount, 0) <= 20 or customer.segment == "ent"', "field_key": "discount",
+             "message": "Discounts above 20% are for enterprise customers only."},
+        ],
     },
 ]
 
@@ -94,8 +107,10 @@ class Command(BaseCommand):
             if Page.objects.filter(slug=spec["page"]["slug"]).exists():
                 self.stdout.write(f"Page {spec['page']['slug']!r} exists, skipped.")
                 continue
-            title_field = spec["page"].pop("title_field")
-            page = Page.objects.create(**spec["page"], is_published=True, created_by=user)
+            page_spec = dict(spec["page"])
+            title_field = page_spec.pop("title_field")
+            page_spec["status_profile"] = StatusProfile.objects.get(key=page_spec.pop("status_profile", "simple"))
+            page = Page.objects.create(**page_spec, is_published=True, created_by=user)
             for position, f in enumerate(spec["fields"], start=1):
                 f = dict(f)
                 validators, options = check_definition(f["type"], f.pop("validators", {}), f.pop("options", []))
@@ -104,6 +119,8 @@ class Command(BaseCommand):
                 Field.objects.create(page=page, position=position, validators=validators, options=options, **f)
             page.title_field = title_field
             page.save()
+            for position, rule in enumerate(spec.get("rules", []), start=1):
+                Rule.objects.create(page=page, position=position, **rule)
             for data in spec["records"]:
                 services.create_record(page, user, data)
             created[page.slug] = page
@@ -118,9 +135,10 @@ class Command(BaseCommand):
                     "reference": ref, "order_date": "2026-11-2" + str(i + 1), "customer": customers[i % len(customers)].pk,
                     "product": products[i % len(products)].pk, "quantity": qty, "delivery": delivery,
                     "channels": ["email"], "terms": True,
+                    "address": None if delivery == "pickup" else "12 Amir Temur Street, Tashkent",
                 })
                 if i < 2:
-                    record = services.transition_record(record, user, "submitted")
+                    record = services.transition_record(record, user, "submit")
                 if i == 0:
-                    services.transition_record(record, user, "approved", "Within credit limit.")
+                    services.transition_record(record, user, "approve", "Within credit limit.")
             self.stdout.write(self.style.SUCCESS("Created 3 sales orders (approved, submitted, draft)."))

@@ -12,7 +12,7 @@ class FieldInline(admin.TabularInline):
 
 @admin.register(Page)
 class PageAdmin(admin.ModelAdmin):
-    list_display = ["title", "slug", "module", "is_published", "workflow_enabled", "updated"]
-    list_filter = ["module", "is_published", "workflow_enabled"]
+    list_display = ["title", "slug", "module", "is_published", "status_profile", "updated"]
+    list_filter = ["module", "is_published", "status_profile"]
     search_fields = ["title", "slug"]
     inlines = [FieldInline]

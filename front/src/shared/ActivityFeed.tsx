@@ -2,14 +2,10 @@ import { Link } from 'react-router'
 import type { AuditEvent } from '../lib/types'
 import { formatDate, timeAgo } from '../lib/format'
 
-const STATUS_WORD: Record<string, string> = {
-  draft: 'draft', submitted: 'submitted', approved: 'approved', rejected: 'rejected', active: 'active',
-}
-
-function describe(e: AuditEvent, labels?: Record<string, string>) {
+function describe(e: AuditEvent, labels?: Record<string, string>, statusLabels?: Record<string, string>) {
   if (e.action === 'status') {
     const [, to] = e.changes.status ?? []
-    return `moved to ${STATUS_WORD[String(to)] ?? to}`
+    return `moved to ${(statusLabels?.[String(to)] ?? String(to)).toLowerCase()}`
   }
   if (e.action === 'updated') {
     const keys = Object.keys(e.changes)
@@ -20,9 +16,10 @@ function describe(e: AuditEvent, labels?: Record<string, string>) {
 }
 
 // timeline of audit events; `labels` maps field keys to labels when we know the page
-export default function ActivityFeed({ events, labels, showRecord = true }: {
+export default function ActivityFeed({ events, labels, statusLabels, showRecord = true }: {
   events: AuditEvent[]
   labels?: Record<string, string>
+  statusLabels?: Record<string, string> // workflow status key -> label, when we know the page
   showRecord?: boolean
 }) {
   if (!events.length) return <p className="ui-muted">No activity yet.</p>
@@ -31,7 +28,7 @@ export default function ActivityFeed({ events, labels, showRecord = true }: {
       {events.map((e) => (
         <li key={e.id} className="ui-feed-item">
           <p className="ui-feed-title">
-            <strong>{e.actor?.name ?? 'Someone'}</strong> {describe(e, labels)}
+            <strong>{e.actor?.name ?? 'Someone'}</strong> {describe(e, labels, statusLabels)}
             {showRecord && (
               <>
                 {' '}

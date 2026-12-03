@@ -2,9 +2,15 @@
 
 .page-head {
   display: flex;
+  flex-wrap: wrap; /* buttons drop below the title on narrow screens */
   align-items: center;
   gap: 0.75rem;
   margin-bottom: 1.25rem;
+}
+
+.page-head > .ui-grow {
+  flex: 1 1 220px;
+  min-width: 0;
 }
 
 .ui-muted {

@@ -10,6 +10,6 @@ class RecordsConfig(AppConfig):
     name = "apps.records"
 
     def api_meta(self):
-        from .serializers import ACTIONS, STATUSES
+        from .serializers import ACTIONS
 
-        return {"statuses": STATUSES, "actions": ACTIONS}
+        return {"actions": ACTIONS}

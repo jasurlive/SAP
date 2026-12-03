@@ -14,13 +14,6 @@ import { EmptyState, ErrorState, Skeleton } from '../../shared/States'
 import StatusBadge from '../../shared/StatusBadge'
 import NotFound from '../NotFound'
 
-const STATUS_FILTERS = [
-  { value: '', label: 'All' },
-  { value: 'draft', label: 'Draft' },
-  { value: 'submitted', label: 'Submitted' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'rejected', label: 'Rejected' },
-]
 const MAX_COLUMNS = 8
 
 export default function RecordList() {
@@ -69,6 +62,8 @@ export default function RecordList() {
   const titleField = fields.find((f) => f.key === def.title_field)
   const ordering = params.get('ordering') ?? '-number'
   const pageNo = Number(params.get('page') ?? 1)
+  const personField = fields.find((f) => f.type === 'user')
+  const statusFilters = [{ value: '', label: 'All' }, ...(def.workflow?.statuses ?? []).map((s) => ({ value: s.key, label: s.label }))]
 
   const sortBy = (name: string) => setParam('ordering', ordering === name ? `-${name}` : ordering === `-${name}` ? '' : name)
   const sortIcon = (name: string) => (ordering === name ? <FiArrowUp /> : ordering === `-${name}` ? <FiArrowDown /> : null)
@@ -93,7 +88,7 @@ export default function RecordList() {
 
   const data = records.data
   const pages = data ? Math.max(1, Math.ceil(data.count / 25)) : 1
-  const filtered = !!(params.get('search') || params.get('status') || params.get('mine'))
+  const filtered = !!(params.get('search') || params.get('status') || params.get('mine') || [...params.keys()].some((k) => k.startsWith('field.')))
 
   return (
     <div className="page-container">
@@ -125,7 +120,7 @@ export default function RecordList() {
         </div>
         {def.workflow_enabled && (
           <div className="ui-segmented" role="group" aria-label="Status">
-            {STATUS_FILTERS.map((s) => (
+            {statusFilters.map((s) => (
               <button key={s.value} type="button" aria-pressed={(params.get('status') ?? '') === s.value} onClick={() => setParam('status', s.value)}>
                 {s.label}
               </button>
@@ -136,6 +131,13 @@ export default function RecordList() {
           <input type="checkbox" checked={params.get('mine') === 'true'} onChange={(e) => setParam('mine', e.target.checked ? 'true' : '')} />
           Mine only
         </label>
+        {personField && (
+          <label className="ui-check">
+            <input type="checkbox" checked={params.get(`field.${personField.key}`) === 'me'}
+              onChange={(e) => setParam(`field.${personField.key}`, e.target.checked ? 'me' : '')} />
+            {personField.label}: me
+          </label>
+        )}
         <button type="button" className="btn ui-toolbar-end" onClick={exportCsv}>
           <FiDownload /> {t('common.export')}
         </button>
@@ -186,7 +188,7 @@ export default function RecordList() {
                     ))}
                     {def.workflow_enabled && (
                       <td>
-                        <StatusBadge status={r.status} label={r.status_label} />
+                        <StatusBadge status={r.status} label={r.status_label} color={r.status_color} />
                       </td>
                     )}
                     <td className="ui-muted" title={formatDate(r.updated)}>
