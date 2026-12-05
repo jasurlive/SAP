@@ -174,3 +174,26 @@ class BuilderApiTests(APITestCase):
         self.client.post("/api/pages/", {"slug": "loans", "title": "Loans"}, format="json")
         self.add_field("loans", key="asset", label="Asset", type="reference", reference_page="assets")
         self.assertEqual(self.client.delete("/api/pages/assets/").status_code, 409)
+
+
+class MenuOrderTests(APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(make_user("boss", role="admin"))
+        for slug, module in [("a", "Stock"), ("b", "Lab"), ("c", "Stock"), ("d", "Lab")]:
+            self.client.post("/api/pages/", {"slug": slug, "title": slug.upper(), "module": module}, format="json")
+
+    def slugs(self):
+        return [p["slug"] for p in self.client.get("/api/pages/").data]
+
+    def test_new_pages_go_last_and_order_is_saved_with_modules_kept_together(self):
+        self.assertEqual(self.slugs(), ["a", "b", "c", "d"])
+        res = self.client.post("/api/pages/reorder/", {"order": ["d", "c", "b", "a"]}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(self.slugs(), ["d", "b", "c", "a"])  # Lab first (d leads), then Stock
+
+    def test_order_must_list_every_page_and_only_admins_may_change_it(self):
+        res = self.client.post("/api/pages/reorder/", {"order": ["a", "b"]}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.client.force_authenticate(make_user("mia"))
+        res = self.client.post("/api/pages/reorder/", {"order": ["a", "b", "c", "d"]}, format="json")
+        self.assertEqual(res.status_code, 403)

@@ -148,7 +148,8 @@ class Page(TimeStampedModel):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
     class Meta:
-        ordering = ["module", "position", "title"]
+        # menu order, set in the builder: a module sits where its first page is (POST /api/pages/reorder/)
+        ordering = ["position", "id"]
 
     def __str__(self):
         return self.title

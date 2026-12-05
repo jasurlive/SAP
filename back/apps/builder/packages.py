@@ -19,6 +19,7 @@ from pathlib import Path
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Max
 from rest_framework import serializers
 
 from . import numbering
@@ -80,7 +81,8 @@ def install(package, user):
             if Page.objects.filter(slug=spec["slug"]).exists():
                 skipped.append(f"page {spec['slug']}")
                 continue
-            page = Page(**{k: v for k, v in spec.items() if k in PAGE_KEYS}, is_published=True, created_by=user)
+            position = (Page.objects.aggregate(m=Max("position"))["m"] or 0) + 1  # new pages go to the end of the menu
+            page = Page(**{k: v for k, v in spec.items() if k in PAGE_KEYS}, is_published=True, created_by=user, position=position)
             try:
                 numbering.check_pattern(page.number_pattern)
             except numbering.PatternError as exc:

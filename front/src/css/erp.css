@@ -942,3 +942,34 @@
 .template-pages li.is-installed {
   color: var(--text);
 }
+
+/* builder: menu order */
+.menu-order {
+  display: grid;
+  gap: 1rem;
+}
+
+.menu-order-group {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.menu-order-head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.menu-order-head h3 {
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.menu-order .field-row {
+  padding: 0.45rem 0.6rem;
+}

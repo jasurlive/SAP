@@ -5,6 +5,7 @@
 #   GET    /api/pages/<slug>/                     one page with its fields
 #   PATCH  /api/pages/<slug>/
 #   DELETE /api/pages/<slug>/[?force=true]        force also deletes its records
+#   POST   /api/pages/reorder/                    {"order": [every page slug]}: the menu order, modules included
 #   POST   /api/pages/<slug>/fields/              add a field
 #   POST   /api/pages/<slug>/fields/reorder/      {"order": [field ids]}
 #   PATCH  /api/fields/<id>/   DELETE /api/fields/<id>/      (delete refused while expressions or workflows use it)
@@ -93,7 +94,8 @@ class PageViewSet(viewsets.ModelViewSet):
     pagination_class = None  # a company has tens of pages, not thousands
 
     def get_queryset(self):
-        qs = Page.objects.select_related("status_profile").annotate(record_count=Count("records", distinct=True))
+        # explicit order_by: Django drops Meta.ordering from GROUP BY queries such as this count
+        qs = Page.objects.select_related("status_profile").annotate(record_count=Count("records", distinct=True)).order_by("position", "id")
         if not self.request.user.is_admin:
             qs = qs.filter(is_published=True)
         return qs
@@ -102,7 +104,24 @@ class PageViewSet(viewsets.ModelViewSet):
         return PageSerializer if self.action == "list" else PageDetailSerializer
 
     def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
+        serializer.save(created_by=self.request.user, position=next_page_position())
+
+    @action(detail=False, methods=["post"], url_path="reorder", permission_classes=[IsAdminRole])
+    def reorder(self, request):
+        """The sidebar / launchpad order. Pages of one module are kept together, in the order of their first page."""
+        order = request.data.get("order")
+        slugs = set(Page.objects.values_list("slug", flat=True))
+        if not isinstance(order, list) or len(order) != len(slugs) or set(order) != slugs:
+            raise ValidationError({"order": ["Send every page slug exactly once."]})
+        module_of = dict(Page.objects.values_list("slug", "module"))
+        first = {}  # module -> where its first page appears in the order sent
+        for i, slug in enumerate(order):
+            first.setdefault(module_of[slug], i)
+        grouped = sorted(order, key=lambda slug: first[module_of[slug]])  # stable: pages keep their order inside a module
+        with transaction.atomic():
+            for position, slug in enumerate(grouped, start=1):
+                Page.objects.filter(slug=slug).update(position=position)
+        return Response(PageSerializer(self.get_queryset(), many=True, context={"request": request}).data)
 
     def destroy(self, request, *args, **kwargs):
         page = self.get_object()
@@ -178,6 +197,10 @@ class FieldViewSet(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, mixins.De
             if page.title_field == field.key:
                 page.title_field = ""
                 page.save(update_fields=["title_field", "updated"])
+
+
+def next_page_position():
+    return (Page.objects.aggregate(m=Max("position"))["m"] or 0) + 1
 
 
 def _recalculate_if_derived(field):
