@@ -4,5 +4,5 @@ try {
   var themes = ['light', 'dark', 'linen', 'matte', 'sage', 'hygge', 'spruce', 'fjord']
   var saved = localStorage.getItem('theme')
   document.documentElement.dataset.theme =
-    themes.indexOf(saved) !== -1 ? saved : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    themes.indexOf(saved) !== -1 ? saved : matchMedia('(prefers-color-scheme: fjord)').matches ? 'dark' : 'light'
 } catch (e) {}
