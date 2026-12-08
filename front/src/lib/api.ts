@@ -16,7 +16,7 @@ export class ApiError extends Error {
 
 type Options = Omit<RequestInit, 'body'> & { body?: unknown }
 
-// "/api" (same origin) or "http://localhost:8000/api" (dev)
+// "/api" (same origin) or a full URL to another domain
 export const API_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '')
 
 export async function api<T = unknown>(path: string, { body, headers, ...options }: Options = {}): Promise<T> {

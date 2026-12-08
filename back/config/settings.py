@@ -88,14 +88,32 @@ TEMPLATES = [
     },
 ]
 
-# ---------- database: SQLite (SQLITE_PATH, or back/db.sqlite3 when empty) ----------
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": os.getenv("SQLITE_PATH") or BASE_DIR / "db.sqlite3",
-        "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 20},  # fewer "database is locked" errors
+# ---------- database ----------
+# PGHOST set -> PostgreSQL with the PG* values; PGHOST empty -> SQLite (SQLITE_PATH, or back/db.sqlite3 when empty).
+# Moving existing SQLite data over: back/sqlite2postgres.sh
+if os.getenv("PGHOST"):
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.getenv("PGDATABASE"),
+            "USER": os.getenv("PGUSER"),
+            "PASSWORD": os.getenv("PGPASSWORD"),
+            "HOST": os.getenv("PGHOST"),
+            "PORT": os.getenv("PGPORT") or "5432",
+            # prefer: TLS when the server offers it (Neon and other clouds), plain on a local server.
+            # require = refuse without TLS, disable = never
+            "OPTIONS": {"sslmode": os.getenv("PGSSLMODE") or "prefer"},
+            "CONN_MAX_AGE": 60,  # reuse connections for a minute instead of one per request
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": os.getenv("SQLITE_PATH") or BASE_DIR / "db.sqlite3",
+            "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 20},  # fewer "database is locked" errors
+        }
+    }
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -112,7 +130,8 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
-STATIC_ROOT = BASE_DIR / "staticfiles"
+# collectstatic puts the admin's css/js here; nginx serves it at /static/ (install-linux.sh sets it)
+STATIC_ROOT = Path(os.getenv("STATIC_ROOT") or BASE_DIR / "staticfiles")
 
 # uploaded record files (photos, certificates). Never served as static files: GET /api/files/<id>/ checks
 # that the person may see the page first. Back this folder up together with the database.
@@ -168,12 +187,14 @@ X_FRAME_OPTIONS = "DENY"
 SESSION_COOKIE_HTTPONLY = True
 
 if not DEBUG:
-    # behind nginx (deploy/nginx.conf), which terminates TLS and sets X-Forwarded-Proto
+    # behind nginx (install-linux.sh), which terminates TLS and sets X-Forwarded-Proto
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    # True (default): https only, i.e. redirect http, secure cookies, HSTS. install-linux.sh sets it
+    # from HTTPS in back/.env; False when the site is served over plain http (else admin login breaks)
     SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", True)
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
-    SECURE_HSTS_SECONDS = env_int("SECURE_HSTS_SECONDS", 60 * 60 * 24 * 30)
+    SESSION_COOKIE_SECURE = SECURE_SSL_REDIRECT
+    CSRF_COOKIE_SECURE = SECURE_SSL_REDIRECT
+    SECURE_HSTS_SECONDS = env_int("SECURE_HSTS_SECONDS", 60 * 60 * 24 * 30) if SECURE_SSL_REDIRECT else 0
     # these two commit every subdomain to HTTPS for months: the domain owner's call, so opt-in
     SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", False)
     SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", False)
