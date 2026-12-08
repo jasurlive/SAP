@@ -1,7 +1,7 @@
 // English: the source of truth. Every other locale must have exactly these keys
 // (TypeScript checks it via the Messages type). Use {name} for values passed to t().
 const en = {
-  'menu.launchpad': 'Launchpad',
+  'menu.launchpad': 'Home page',
   'menu.builder': 'Page builder',
   'menu.users': 'Users',
   'menu.settings': 'Settings',
