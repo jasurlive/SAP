@@ -13,6 +13,7 @@ back/     Django + DRF
 front/    React + TypeScript
 run-app.sh                local testing
 install-linux.sh          Linux server: install and update
+uninstall-linux.sh        Linux server: remove the install
 back/sqlite2postgres.sh   move SQLite data to PostgreSQL
 ```
 
@@ -103,6 +104,10 @@ sudo bash install-linux.sh         # asks name, description, domain
 - Frontend: nginx on `FRONTEND_PORT`, https unless `HTTPS=False`
 - Run again to update. `RECONFIGURE=1` to change the answers.
 - Keeps `back/.env`, the database and `back/uploads`.
+
+Remove it (e.g. for a fresh install): `sudo bash uninstall-linux.sh`.
+The name comes from `.install.env`, else from the `<name>-backend` systemd unit that points at this repo, else it asks (`NAME=` to give it).
+Keeps `back/.env`, the database and `back/uploads`; `PURGE=1` deletes them too (a PostgreSQL database is never dropped).
 
 **Backups:** the database plus `back/uploads`.
 SQLite: `sqlite3 db.sqlite3 ".backup backup.sqlite3"`. PostgreSQL: `pg_dump`.
