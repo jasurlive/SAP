@@ -50,6 +50,21 @@ p.settings-card {
   padding: 1rem;
 }
 
+.settings-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+/* the password form under the account card: its own padding and a gap above it */
+form.settings-card {
+  margin-top: 0.6rem;
+  padding: 1rem;
+}
+
 .settings-label {
   display: block;
   margin-bottom: 0.5rem;

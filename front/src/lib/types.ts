@@ -291,6 +291,6 @@ export type Dashboard = {
 
 export type Meta = {
   app_name: string
-  accounts: { roles: Option[]; password_min_length: number }
+  accounts: { roles: Option[]; password_min_length: number; simple_passwords: boolean }
   records: { actions: Option[] }
 }

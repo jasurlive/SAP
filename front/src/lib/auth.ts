@@ -36,7 +36,7 @@ export const clearSession = () => setSession(null)
 export const getToken = () => session?.token ?? null
 
 export function updateUser(user: User) {
-  if (session) setSession({ ...session, user })
+  if (session && JSON.stringify(session.user) !== JSON.stringify(user)) setSession({ ...session, user })
 }
 
 // another tab logged in or out: follow it

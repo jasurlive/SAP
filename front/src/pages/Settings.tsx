@@ -1,12 +1,14 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { FiCheck, FiMaximize, FiMinimize } from "react-icons/fi";
+import { FiCheck, FiLogOut, FiMaximize, FiMinimize } from "react-icons/fi";
 import { useTheme } from "../hooks/LOCAL/useTheme";
 import { useFullscreen } from "../hooks/LOCAL/useFullscreen";
 import { useLocale } from "../hooks/LOCAL/useLocale";
 import { api, errorText, fieldErrors } from "../lib/api";
-import { setSession, useAuth } from "../lib/auth";
+import { clearSession, setSession, useAuth } from "../lib/auth";
+import { useNavigate } from "react-router";
 import { isDarkTheme, type Theme } from "../lib/themes";
-import type { User } from "../lib/types";
+import type { Meta, User } from "../lib/types";
+import { useGet } from "../hooks/GET/useGet";
 import { LOCALES, LOCALE_CODES, type MessageKey } from "../locales";
 import { THEME_ICONS } from "../shared/ThemeIcons";
 import "../css/settings.css";
@@ -15,6 +17,7 @@ import "../css/settings.css";
 const SHORTCUTS: { keys: string[]; action: MessageKey }[] = [
   { keys: ["Ctrl", "J"], action: "settings.shortcut.theme" },
   { keys: ["`"], action: "settings.shortcut.sidebar" },
+  { keys: ["Space"], action: "settings.shortcut.sidebar" },
   { keys: ["/"], action: "settings.shortcut.search" },
   { keys: ["N"], action: "settings.shortcut.new" },
   { keys: ["Ctrl", "S"], action: "settings.shortcut.save" },
@@ -53,6 +56,7 @@ function ThemeTile({ t, label, active, onPick }: { t: Theme; label: string; acti
 
 function ChangePassword() {
   const { t } = useLocale();
+  const minLength = useGet<Meta>("/meta/").data?.accounts.password_min_length ?? 1; // SIMPLE_PASSWORDS in back/.env
   const [oldPassword, setOld] = useState("");
   const [newPassword, setNew] = useState("");
   const [busy, setBusy] = useState(false);
@@ -91,7 +95,7 @@ function ChangePassword() {
         </label>
         <label className="ui-field">
           <span>{t("settings.newPassword")}</span>
-          <input className="ui-control" type="password" autoComplete="new-password" required minLength={8} value={newPassword} onChange={(e) => setNew(e.target.value)} />
+          <input className="ui-control" type="password" autoComplete="new-password" required minLength={minLength} value={newPassword} onChange={(e) => setNew(e.target.value)} />
           {(errors.new_password || errors.detail) && <small className="dform-error">{errors.new_password || errors.detail}</small>}
         </label>
       </div>
@@ -110,6 +114,7 @@ export default function Settings() {
   const { fullscreen, toggleFullscreen, supported } = useFullscreen();
   const { locale, setLocale, t } = useLocale();
   const { user } = useAuth();
+  const navigate = useNavigate();
 
   const groups = [
     { label: t("settings.light"), list: themes.filter((th) => !isDarkTheme(th)) },
@@ -137,10 +142,15 @@ export default function Settings() {
       </header>
 
       <Section title={t("settings.account")}>
-        <p className="settings-card">
-          <strong>{user?.display_name}</strong> · <span className="mono">{user?.username}</span> · {user?.role}
-          {user?.email && ` · ${user.email}`}
-        </p>
+        <div className="settings-card settings-account">
+          <p>
+            <strong>{user?.display_name}</strong> · <span className="mono">{user?.username}</span> · {user?.role}
+            {user?.email && ` · ${user.email}`}
+          </p>
+          <button type="button" className="btn" onClick={() => { clearSession(); navigate("/login"); }}>
+            <FiLogOut /> {t("menu.logout")}
+          </button>
+        </div>
         <ChangePassword />
       </Section>
 

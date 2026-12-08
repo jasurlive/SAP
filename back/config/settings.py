@@ -117,12 +117,17 @@ else:
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-AUTH_PASSWORD_VALIDATORS = [
+# SIMPLE_PASSWORDS=True: any non-empty password is accepted ("1", "1234", the username...). Handy for demos and
+# local work; keep it False on a real server. False: at least 8 characters, not common, not only digits.
+SIMPLE_PASSWORDS = env_bool("SIMPLE_PASSWORDS", False)
+PASSWORD_MIN_LENGTH = 1 if SIMPLE_PASSWORDS else 8
+STRICT_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 8}},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
+AUTH_PASSWORD_VALIDATORS = [] if SIMPLE_PASSWORDS else STRICT_PASSWORD_VALIDATORS
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = os.getenv("TIME_ZONE", "UTC")

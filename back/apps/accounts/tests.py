@@ -1,4 +1,6 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from django.core.cache import cache
 from rest_framework.test import APITestCase
 
@@ -75,6 +77,7 @@ class UserAdminTests(APITestCase):
         self.client.force_authenticate(self.admin)
         self.assertEqual(self.client.get("/api/users/").data["count"], 2)
 
+    @override_settings(AUTH_PASSWORD_VALIDATORS=settings.STRICT_PASSWORD_VALIDATORS)
     def test_create_validates_password(self):
         self.client.force_authenticate(self.admin)
         res = self.client.post("/api/users/", {"username": "new", "password": "123", "role": "viewer"}, format="json")
@@ -83,6 +86,13 @@ class UserAdminTests(APITestCase):
         res = self.client.post("/api/users/", {"username": "new", "password": "Good-pass-2026", "role": "viewer"}, format="json")
         self.assertEqual(res.status_code, 201)
         self.assertTrue(User.objects.get(username="new").check_password("Good-pass-2026"))
+
+    @override_settings(AUTH_PASSWORD_VALIDATORS=[])  # SIMPLE_PASSWORDS=True
+    def test_simple_passwords_accept_anything(self):
+        self.client.force_authenticate(self.admin)
+        res = self.client.post("/api/users/", {"username": "easy", "password": "1", "role": "viewer"}, format="json")
+        self.assertEqual(res.status_code, 201)
+        self.assertTrue(User.objects.get(username="easy").check_password("1"))
 
     def test_admin_cannot_lock_self_out(self):
         self.client.force_authenticate(self.admin)

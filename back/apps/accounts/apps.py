@@ -15,9 +15,12 @@ class AccountsConfig(AppConfig):
     name = "apps.accounts"
 
     def api_meta(self):
+        from django.conf import settings
+
         from .models import User
 
         return {
             "roles": [{"value": v, "label": str(label)} for v, label in User.Role.choices],
-            "password_min_length": 8,
+            "password_min_length": settings.PASSWORD_MIN_LENGTH,
+            "simple_passwords": settings.SIMPLE_PASSWORDS,
         }

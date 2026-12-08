@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router'
-import { FiChevronsLeft, FiChevronsRight, FiEdit, FiGrid, FiLogOut, FiSettings, FiUsers } from 'react-icons/fi'
-import { clearSession, useAuth } from '../lib/auth'
+import { NavLink, useLocation } from 'react-router'
+import { FiChevronDown, FiChevronsLeft, FiChevronsRight, FiEdit, FiGrid, FiSettings, FiUsers } from 'react-icons/fi'
+import { useAuth } from '../lib/auth'
 import { pageIcon } from '../lib/icons'
 import { APP_NAME } from '../lib/config'
 import { usePages } from '../hooks/GET/usePages'
@@ -10,12 +10,11 @@ import { useTheme } from '../hooks/LOCAL/useTheme'
 import { useShortcuts } from '../hooks/LOCAL/useShortcuts'
 import { useLocale } from '../hooks/LOCAL/useLocale'
 
-// desktop: fixed left sidebar (collapsible with `); phones: a drawer opened from the top bar
-export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { user, isAdmin } = useAuth()
+// desktop: fixed left sidebar (collapsible with ` or Space); phones get MobileNav instead
+export default function Sidebar() {
+  const { isAdmin } = useAuth()
   const { t } = useLocale()
   const { toggleTheme } = useTheme()
-  const navigate = useNavigate()
   const { data: pages } = usePages()
   const location = useLocation()
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar-collapsed') === 'true')
@@ -25,18 +24,48 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
       localStorage.setItem('sidebar-collapsed', String(!v))
       return !v
     })
-  useShortcuts({ '`': toggle, 'ctrl+j': toggleTheme })
+  useShortcuts({ '`': toggle, ' ': toggle, 'ctrl+j': toggleTheme })
+
+  // categories folded by hand, remembered per browser
+  const [folded, setFolded] = useState(() => {
+    try {
+      return new Set<string>(JSON.parse(localStorage.getItem('sidebar-folded') ?? '[]'))
+    } catch {
+      return new Set<string>()
+    }
+  })
+  const fold = (key: string) =>
+    setFolded((old) => {
+      const next = new Set(old)
+      if (!next.delete(key)) next.add(key)
+      localStorage.setItem('sidebar-folded', JSON.stringify([...next]))
+      return next
+    })
+
+  // a category: its heading folds and unfolds it. Folded, it shows how many items hide inside and a dot
+  // when the open screen is one of them. The icon-only sidebar ignores folding (no headings there).
+  const group = (key: string, title: string, count: number, hasActive: boolean, items: ReactNode) => {
+    const isFolded = folded.has(key)
+    return (
+      <div key={key} className={`side-group ${isFolded ? 'is-folded' : ''}`}>
+        <button type="button" className="side-heading" aria-expanded={!isFolded} onClick={() => fold(key)}
+          title={isFolded ? `Show ${title}` : `Hide ${title}`}>
+          <span className="side-heading-text">{title}</span>
+          {isFolded && <span className={`side-heading-count ${hasActive ? 'has-active' : ''}`}>{count}</span>}
+          <FiChevronDown className="side-heading-caret" aria-hidden />
+        </button>
+        <div className="side-group-body">
+          <div>{items}</div>
+        </div>
+      </div>
+    )
+  }
 
   // only top-level pages, grouped by module in the order the server sends them. Sub-pages (at any depth) open
   // from their page's screen, which lists them and shows breadcrumbs; the top page stays lit while inside it.
   const modules = groupByModule(buildTree(pages ?? []))
   const current = location.pathname.match(/^\/app\/([^/]+)/)?.[1]
   const above = new Set(current && pages ? ancestorSlugs(pages, current) : [])
-
-  const logout = () => {
-    clearSession()
-    navigate('/login')
-  }
 
   const link = (to: string, label: string, icon: ReactNode, extra?: ReactNode, inside = false) => (
     <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `side-link ${isActive || inside ? 'active' : ''}`} title={label}>
@@ -48,25 +77,29 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
   return (
     <>
-      <div className={`side-backdrop ${open ? 'is-open' : ''}`} onClick={onClose} aria-hidden />
-      <nav className={`side ${collapsed ? 'is-collapsed' : ''} ${open ? 'is-open' : ''}`} aria-label="Main">
-        <div className="side-brand">
+      <nav className={`side ${collapsed ? 'is-collapsed' : ''}`} aria-label="Main">
+        {/* the whole header is the collapse/expand button; collapsed, the logo turns into the chevron on hover */}
+        <button type="button" className="side-brand" onClick={toggle} aria-label={t('menu.toggle')} title={`${t('menu.toggle')} (\` / Space)`}>
           <span className="side-logo" aria-hidden>
-            {APP_NAME.slice(0, 1)}
+            <span className="side-logo-letter">{APP_NAME.slice(0, 1).toUpperCase()}</span>
+            <FiChevronsRight className="side-logo-expand" />
           </span>
           <span className="side-label side-brand-name">{APP_NAME}</span>
-          <button type="button" className="ui-icon-btn side-collapse" onClick={toggle} aria-label={t('menu.toggle')} title={t('menu.toggle')}>
-            {collapsed ? <FiChevronsRight /> : <FiChevronsLeft />}
-          </button>
-        </div>
+          <span className="side-collapse side-label" aria-hidden>
+            <FiChevronsLeft />
+          </span>
+        </button>
 
         <div className="side-scroll">
           {link('/', t('menu.launchpad'), <FiGrid />)}
 
-          {modules.map(({ module, nodes }) => (
-            <div key={module || '_'} className="side-group">
-              <p className="side-heading">{module || 'General'}</p>
-              {nodes.map(({ page, children }) =>
+          {modules.map(({ module, nodes }) =>
+            group(
+              `m:${module}`,
+              module || 'General',
+              nodes.length,
+              nodes.some(({ page }) => page.slug === current || above.has(page.slug)),
+              nodes.map(({ page, children }) =>
                 link(
                   `/app/${page.slug}`,
                   page.title,
@@ -81,33 +114,25 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                   </>,
                   above.has(page.slug),
                 ),
-              )}
-            </div>
-          ))}
-
-          {isAdmin && (
-            <div className="side-group">
-              <p className="side-heading">{t('menu.admin')}</p>
-              {link('/builder', t('menu.builder'), <FiEdit />)}
-              {link('/users', t('menu.users'), <FiUsers />)}
-            </div>
+              ),
+            ),
           )}
+
+          {isAdmin &&
+            group(
+              'admin',
+              t('menu.admin'),
+              2,
+              /^\/(builder|users)/.test(location.pathname),
+              <>
+                {link('/builder', t('menu.builder'), <FiEdit />)}
+                {link('/users', t('menu.users'), <FiUsers />)}
+              </>,
+            )}
         </div>
 
         <div className="side-foot">
           {link('/settings', t('menu.settings'), <FiSettings />)}
-          <div className="side-user">
-            <span className="ui-avatar" aria-hidden>
-              {(user?.display_name ?? '?').slice(0, 1).toUpperCase()}
-            </span>
-            <span className="side-label side-user-text">
-              <strong>{user?.display_name}</strong>
-              <small>{user?.role}</small>
-            </span>
-            <button type="button" className="ui-icon-btn side-label" onClick={logout} aria-label={t('menu.logout')} title={t('menu.logout')}>
-              <FiLogOut />
-            </button>
-          </div>
         </div>
       </nav>
     </>

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { FiPlus, FiSearch } from 'react-icons/fi'
 import { useGet, type Paginated } from '../hooks/GET/useGet'
 import { api, errorText, fieldErrors } from '../lib/api'
-import { useAuth } from '../lib/auth'
+import { updateUser, useAuth } from '../lib/auth'
 import { timeAgo } from '../lib/format'
 import type { Meta, Role, User } from '../lib/types'
 import Modal from '../shared/Modal'
@@ -84,6 +84,8 @@ export default function Users() {
           <UserForm
             user={editing === 'new' ? null : editing}
             roles={roles}
+            simplePasswords={meta.data?.accounts.simple_passwords ?? false}
+            minLength={meta.data?.accounts.password_min_length ?? 8}
             onDone={() => {
               setEditing(null)
               users.retry()
@@ -96,9 +98,11 @@ export default function Users() {
   )
 }
 
-function UserForm({ user, roles, onDone, onCancel }: {
+function UserForm({ user, roles, simplePasswords, minLength, onDone, onCancel }: {
   user: User | null
   roles: { value: string; label: string }[]
+  simplePasswords: boolean
+  minLength: number
   onDone: () => void
   onCancel: () => void
 }) {
@@ -126,8 +130,8 @@ function UserForm({ user, roles, onDone, onCancel }: {
     const body: Record<string, unknown> = { ...v }
     if (!v.password) delete body.password
     try {
-      if (user) await api.patch(`/users/${user.id}/`, body)
-      else await api.post('/users/', body)
+      const saved = user ? await api.patch<User>(`/users/${user.id}/`, body) : await api.post<User>('/users/', body)
+      if (saved.id === me?.id) updateUser(saved) // the sidebar shows the new name at once
       onDone()
     } catch (err) {
       setErrors(fieldErrors(err))
@@ -179,7 +183,9 @@ function UserForm({ user, roles, onDone, onCancel }: {
       <label className="ui-field">
         <span>{user ? 'New password (leave empty to keep)' : 'Password *'}</span>
         <input className="ui-control" type="password" autoComplete="new-password" value={v.password} onChange={(e) => set('password', e.target.value)} />
-        <small className="ui-hint">At least 8 characters, not too common, not only digits.</small>
+        <small className="ui-hint">
+          {simplePasswords ? 'Any password is allowed (SIMPLE_PASSWORDS is on).' : `At least ${minLength} characters, not too common, not only digits.`}
+        </small>
         {err('password')}
       </label>
       {user && !isMe && (
