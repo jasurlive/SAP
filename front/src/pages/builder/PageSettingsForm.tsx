@@ -3,13 +3,20 @@ import { useGet } from '../../hooks/GET/useGet'
 import { api, errorText, fieldErrors } from '../../lib/api'
 import { slugFromTitle } from '../../lib/fields'
 import IconPicker from '../../components/icons/IconPicker'
+import { buildTree, flatten, subtreeSlugs } from '../../lib/pageTree'
 import type { PageDef, StatusProfile } from '../../lib/types'
 
-type Values = Pick<PageDef, 'title' | 'slug' | 'description' | 'module' | 'icon' | 'number_pattern' | 'number_reset' | 'status_profile' | 'is_published' | 'title_field'>
+type Values = Pick<PageDef, 'title' | 'slug' | 'description' | 'parent' | 'module' | 'icon' | 'number_pattern' | 'number_reset' | 'status_profile' | 'is_published' | 'title_field'>
 
 const EMPTY: Values = {
-  title: '', slug: '', description: '', module: '', icon: 'grid', number_pattern: '{seq:5}', number_reset: 'never',
+  title: '', slug: '', description: '', parent: null, module: '', icon: 'grid', number_pattern: '{seq:5}', number_reset: 'never',
   status_profile: 'simple', is_published: false, title_field: '',
+}
+
+// a field key from a page address: "sales-orders" -> "sales_orders"
+const keyFromSlug = (slug: string) => {
+  const key = slug.replace(/-/g, '_').replace(/[^a-z0-9_]/g, '').slice(0, 50)
+  return /^[a-z]/.test(key) ? key : `parent_${key}`.slice(0, 50)
 }
 
 // what a number looks like with this pattern (the server formats the real ones, back/apps/builder/numbering.py)
@@ -25,14 +32,22 @@ function exampleNumber(pattern: string, seq = 1) {
   })
 }
 
-// create a page (no `page`) or edit its settings
-export default function PageSettingsForm({ page, modules, onSaved, onCancel }: {
+// create a page (no `page`) or edit its settings. `pages` (all of them) feed the parent picker: a page can sit
+// inside another one, as deep as needed
+export default function PageSettingsForm({ page, pages, parent, modules, onSaved, onCancel }: {
   page?: PageDef
+  pages: PageDef[]
+  parent?: string | null // new pages: start inside this one
   modules: string[]
   onSaved: (page: PageDef) => void
   onCancel?: () => void
 }) {
-  const [v, setV] = useState<Values>(() => (page ? { ...EMPTY, ...page } : EMPTY))
+  const [v, setV] = useState<Values>(() => (page ? { ...EMPTY, ...page } : { ...EMPTY, parent: parent ?? null }))
+  // new sub-page: its records belong to a record of the parent page (adds a parent link field)
+  const [belongs, setBelongs] = useState(false)
+  const blocked = page ? subtreeSlugs(pages, page.slug) : new Set<string>()
+  const parentOptions = flatten(buildTree(pages)).filter((n) => !blocked.has(n.page.slug))
+  const parentPage = pages.find((p) => p.slug === v.parent)
   const [statusMap, setStatusMap] = useState<Record<string, string>>({})
   const profiles = useGet<StatusProfile[]>('/status-profiles/')
   const chosen = profiles.data?.find((p) => p.key === v.status_profile)
@@ -57,6 +72,17 @@ export default function PageSettingsForm({ page, modules, onSaved, onCancel }: {
     try {
       const body = unmapped.length ? { ...v, status_map: statusMap } : v
       const saved = page ? await api.patch<PageDef>(`/pages/${page.slug}/`, body) : await api.post<PageDef>('/pages/', body)
+      if (!page && belongs && parentPage) {
+        try {
+          await api.post(`/pages/${saved.slug}/fields/`, {
+            key: keyFromSlug(parentPage.slug), label: parentPage.title, type: 'reference', reference_page: parentPage.slug,
+            is_parent_link: true, required: true, show_in_list: true, width: 'full',
+          })
+        } catch (err) {
+          // the page exists already: open it anyway, the link can be added in its designer
+          alert(`The page was created, but its link to ${parentPage.title} wasn't: ${errorText(err)}`)
+        }
+      }
       onSaved(saved)
     } catch (err) {
       setErrors(fieldErrors(err))
@@ -94,15 +120,38 @@ export default function PageSettingsForm({ page, modules, onSaved, onCancel }: {
       </label>
       <div className="ui-form-row">
         <label className="ui-field">
+          <span>Inside page</span>
+          <select className="ui-control" value={v.parent ?? ''} onChange={(e) => set('parent', e.target.value || null)}>
+            <option value="">— top level —</option>
+            {parentOptions.map((n) => (
+              <option key={n.page.slug} value={n.page.slug}>
+                {'  '.repeat(n.depth)}
+                {n.depth ? '└ ' : ''}
+                {n.page.title}
+              </option>
+            ))}
+          </select>
+          <small className="ui-hint">Pages nest as deep as you like; a sub-page shows inside its page and in the menu.</small>
+          {err('parent')}
+        </label>
+        <label className="ui-field">
           <span>Module</span>
-          <input className="ui-control" list="modules" maxLength={40} placeholder="e.g. Sales" value={v.module} onChange={(e) => set('module', e.target.value)} />
+          <input className="ui-control" list="modules" maxLength={40} placeholder="e.g. Sales" disabled={!!parentPage}
+            value={parentPage ? parentPage.module : v.module} onChange={(e) => set('module', e.target.value)} />
           <datalist id="modules">
             {modules.map((m) => (
               <option key={m} value={m} />
             ))}
           </datalist>
+          {parentPage && <small className="ui-hint">Sub-pages use the module of their top page.</small>}
         </label>
       </div>
+      {!page && parentPage && (
+        <label className="ui-check">
+          <input type="checkbox" checked={belongs} onChange={(e) => setBelongs(e.target.checked)} />
+          Each record belongs to a {parentPage.title} record (records inside records: they show as a table on it)
+        </label>
+      )}
       <div className="ui-form-row">
         <label className="ui-field">
           <span>Record numbers</span>

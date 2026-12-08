@@ -11,6 +11,7 @@ import type { AuditEvent, FieldDef, PageDef, RecordRow, Transition } from '../..
 import { validateAll, validateValue, type FormValue } from '../../lib/validate'
 import DynamicForm from '../../components/form/DynamicForm'
 import RelatedRecords from '../../components/RelatedRecords'
+import ChildRecords from '../../components/ChildRecords'
 import ActivityFeed from '../../shared/ActivityFeed'
 import Modal from '../../shared/Modal'
 import StatusBadge from '../../shared/StatusBadge'
@@ -52,6 +53,12 @@ function RecordEditor({ page, record, reload, prefill }: { page: PageDef; record
       .map((f) => [f.key, toFormValue(f, ['reference', 'user', 'integer'].includes(f.type) ? Number(prefill[f.key]) : prefill[f.key])]),
   )
   const editable = record ? !!record.permissions?.can_edit : page.permissions.can_create
+  // records inside records: the record this one sits inside (its parent link), where Back and Delete lead
+  const parentLink = fields.find((f) => f.is_parent_link && f.reference_page)
+  const ancestors = record?.ancestors ?? []
+  const parentId = record ? ancestors[ancestors.length - 1]?.id : parentLink && Number(prefill[parentLink.key]) || null
+  const parentSlug = record ? ancestors[ancestors.length - 1]?.page?.slug : parentLink?.reference_page
+  const backTo = parentId && parentSlug ? `/app/${parentSlug}/${parentId}` : `/app/${page.slug}`
   const [initial] = useState(() => initialValues(fields, record?.data))
   const [startValues] = useState(() => ({ ...initial, ...prefilled }))
   const [values, setValues] = useState<Record<string, FormValue>>(startValues)
@@ -140,7 +147,9 @@ function RecordEditor({ page, record, reload, prefill }: { page: PageDef; record
       } else {
         const created = await api.post<RecordRow>(`/pages/${page.slug}/records/`, { data })
         setDirty(false)
-        navigate(`/app/${page.slug}/${created.id}`, { replace: true })
+        // added from a parent record ("+ Add" on its table): back to it, where the new row shows
+        const fromParent = parentLink && parentId && created.data[parentLink.key] === parentId
+        navigate(fromParent ? backTo : `/app/${page.slug}/${created.id}`, { replace: true })
       }
     } catch (err) {
       handleError(err)
@@ -179,11 +188,11 @@ function RecordEditor({ page, record, reload, prefill }: { page: PageDef; record
   }
 
   async function remove() {
-    if (!record || !confirm(`Delete ${record.number}? This can't be undone.`)) return
+    if (!record || !confirm(`Delete ${record.number} and every record inside it? This can't be undone.`)) return
     setBusy(true)
     try {
       await api.delete(`/pages/${page.slug}/records/${record.id}/`)
-      navigate(`/app/${page.slug}`, { replace: true })
+      navigate(backTo, { replace: true })
     } catch (err) {
       handleError(err)
       setBusy(false)
@@ -201,11 +210,26 @@ function RecordEditor({ page, record, reload, prefill }: { page: PageDef; record
   return (
     <div className="page-container">
       <header className="page-head">
-        <Link to={`/app/${page.slug}`} className="ui-icon-btn" aria-label={`Back to ${page.title}`}>
+        <Link to={backTo} className="ui-icon-btn" aria-label={backTo === `/app/${page.slug}` ? `Back to ${page.title}` : 'Back to the record it sits inside'}>
           <FiArrowLeft />
         </Link>
         <div className="ui-grow">
-          <p className="ui-muted">{page.title}</p>
+          <nav className="crumbs" aria-label="Inside">
+            {ancestors.map((a) =>
+              a.page ? (
+                <Link key={a.id} to={`/app/${a.page.slug}/${a.id}`} className="ui-link" title={a.page.title}>
+                  <span className="mono">{a.number}</span> {a.title}
+                </Link>
+              ) : (
+                <span key={a.id}>
+                  <span className="mono">{a.number}</span> {a.title}
+                </span>
+              ),
+            )}
+            <Link to={`/app/${page.slug}`} className="ui-link">
+              {page.title}
+            </Link>
+          </nav>
           <h1 className="page-title">
             {record ? (
               <>
@@ -223,37 +247,40 @@ function RecordEditor({ page, record, reload, prefill }: { page: PageDef; record
         <p className="ui-state">This page has no fields yet. An administrator can add them in the page builder.</p>
       ) : (
         <div className="record-layout">
-          <form className="ui-card record-main" onSubmit={save} onKeyDown={onKeyDown} noValidate>
-            {message && (
-              <div className="ui-form-error" role="alert">
-                {message.text}{' '}
-                {message.conflict && (
-                  <button type="button" className="btn btn-sm" onClick={reload}>
-                    Load latest version
+          <div className="record-col">
+            <form className="ui-card record-main" onSubmit={save} onKeyDown={onKeyDown} noValidate>
+              {message && (
+                <div className="ui-form-error" role="alert">
+                  {message.text}{' '}
+                  {message.conflict && (
+                    <button type="button" className="btn btn-sm" onClick={reload}>
+                      Load latest version
+                    </button>
+                  )}
+                </div>
+              )}
+              {record && !editable && (
+                <p className="ui-note">
+                  {page.workflow_enabled
+                    ? `This record is ${record.status_label.toLowerCase()}: you can view it but not change it now.`
+                    : 'You can view this record but not change it.'}
+                </p>
+              )}
+              <DynamicForm fields={fields} values={shown} errors={errors} refs={record?.refs} onChange={change} onBlur={blur}
+                readOnly={!editable || busy} state={state} pageSlug={page.slug} people={record?.people} files={record?.files} />
+              {editable && (
+                <div className="ui-form-actions">
+                  <Link to={backTo} className="btn">
+                    Cancel
+                  </Link>
+                  <button className="btn btn-primary" disabled={busy || (!!record && !dirty)} aria-keyshortcuts="Control+S">
+                    {busy ? 'Saving…' : record ? 'Save changes' : 'Create'}
                   </button>
-                )}
-              </div>
-            )}
-            {record && !editable && (
-              <p className="ui-note">
-                {page.workflow_enabled
-                  ? `This record is ${record.status_label.toLowerCase()}: you can view it but not change it now.`
-                  : 'You can view this record but not change it.'}
-              </p>
-            )}
-            <DynamicForm fields={fields} values={shown} errors={errors} refs={record?.refs} onChange={change} onBlur={blur}
-              readOnly={!editable || busy} state={state} pageSlug={page.slug} people={record?.people} files={record?.files} />
-            {editable && (
-              <div className="ui-form-actions">
-                <Link to={`/app/${page.slug}`} className="btn">
-                  Cancel
-                </Link>
-                <button className="btn btn-primary" disabled={busy || (!!record && !dirty)} aria-keyshortcuts="Control+S">
-                  {busy ? 'Saving…' : record ? 'Save changes' : 'Create'}
-                </button>
-              </div>
-            )}
-          </form>
+                </div>
+              )}
+            </form>
+            {record && <ChildRecords pageSlug={page.slug} recordId={record.id} version={record.version} />}
+          </div>
 
           {record && (
             <aside className="record-side">

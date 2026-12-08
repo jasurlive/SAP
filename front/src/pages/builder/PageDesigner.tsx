@@ -109,6 +109,15 @@ function Designer({ page, schema, pages }: { page: PageDef; schema: Schema; page
         </Link>
         <span className="page-icon">{pageIcon(page.icon)}</span>
         <div className="ui-grow">
+          {!!page.ancestors?.length && (
+            <nav className="crumbs" aria-label="Inside">
+              {page.ancestors.map((a) => (
+                <Link key={a.slug} to={`/builder/${a.slug}`} className="ui-link">
+                  {a.title}
+                </Link>
+              ))}
+            </nav>
+          )}
           <h1 className="page-title">{page.title}</h1>
           <p className="ui-muted">
             /app/{page.slug} · {fields.length} fields · {page.record_count} records
@@ -161,6 +170,7 @@ function Designer({ page, schema, pages }: { page: PageDef; schema: Schema; page
                       {f.label}
                       {f.required && <span className="dform-required"> *</span>}
                       {page.title_field === f.key && <span className="ui-badge">title</span>}
+                      {f.is_parent_link && <span className="ui-badge" title="Records of this page sit inside the linked record">parent link</span>}
                     </p>
                     <p className="ui-muted">
                       <span className="mono">{f.key}</span> · {typeLabel(f.type)}
@@ -212,6 +222,7 @@ function Designer({ page, schema, pages }: { page: PageDef; schema: Schema; page
           <PageSettingsForm
             key={page.updated}
             page={page}
+            pages={pages}
             modules={[...new Set(pages.map((p) => p.module).filter(Boolean))]}
             onSaved={(saved) => {
               refreshPages()

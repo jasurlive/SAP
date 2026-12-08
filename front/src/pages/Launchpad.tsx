@@ -5,6 +5,7 @@ import { usePagesVersion } from '../hooks/GET/usePages'
 import { useAuth } from '../lib/auth'
 import { pageIcon } from '../lib/icons'
 import type { Dashboard } from '../lib/types'
+import { buildTree, flatten, groupByModule } from '../lib/pageTree'
 import { EmptyState, ErrorState, Skeleton } from '../shared/States'
 import ActivityFeed from '../shared/ActivityFeed'
 
@@ -22,8 +23,8 @@ export default function Launchpad() {
   if (loading && !data) return <div className="page-container"><Skeleton rows={6} height="3rem" /></div>
   if (!data) return null
 
-  const modules = new Map<string, Dashboard['tiles']>()
-  for (const tile of data.tiles) modules.set(tile.module, [...(modules.get(tile.module) ?? []), tile])
+  // top-level pages only; the pages inside them open from their page (and the sidebar)
+  const modules = groupByModule(buildTree(data.tiles))
   const peak = Math.max(1, ...data.per_day.map((d) => d.count))
 
   return (
@@ -75,11 +76,11 @@ export default function Launchpad() {
           </EmptyState>
         </div>
       ) : (
-        [...modules.entries()].map(([module, tiles]) => (
+        modules.map(({ module, nodes }) => (
           <section key={module}>
             <h2 className="page-subtitle">{module}</h2>
             <div className="tile-grid">
-              {tiles.map((tile) => (
+              {nodes.map(({ page: tile, children }) => (
                 <Link key={tile.slug} to={`/app/${tile.slug}`} className="tile">
                   <span className="tile-head">
                     <span className="tile-icon">{pageIcon(tile.icon)}</span>
@@ -90,6 +91,11 @@ export default function Launchpad() {
                   <span className="tile-foot">
                     <span className="tile-count">{tile.count}</span>
                     {tile.waiting ? <span className="ui-badge status-badge status-submitted">{tile.waiting} waiting for you</span> : null}
+                    {children.length > 0 && (
+                      <span className="ui-badge is-muted" title="Pages inside, at every level">
+                        {flatten(children).length} inside
+                      </span>
+                    )}
                   </span>
                 </Link>
               ))}

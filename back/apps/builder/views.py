@@ -1,10 +1,10 @@
 # PAGE BUILDER API (admins change, everyone logged in reads published pages)
 #   GET    /api/builder/schema/                   field types, validators and icons for the builder UI
-#   GET    /api/pages/                            pages (published only unless admin), with record counts
-#   POST   /api/pages/                            {"slug", "title", ...}
-#   GET    /api/pages/<slug>/                     one page with its fields
+#   GET    /api/pages/                            pages (published only unless admin), with record counts and `parent`
+#   POST   /api/pages/                            {"slug", "title", "parent"?: "<slug>", ...}  pages nest as deep as needed
+#   GET    /api/pages/<slug>/                     one page with its fields, `ancestors` and `children` (sub-pages)
 #   PATCH  /api/pages/<slug>/
-#   DELETE /api/pages/<slug>/[?force=true]        force also deletes its records
+#   DELETE /api/pages/<slug>/[?force=true]        force also deletes its records; refused while it has sub-pages
 #   POST   /api/pages/reorder/                    {"order": [every page slug]}: the menu order, modules included
 #   POST   /api/pages/<slug>/fields/              add a field
 #   POST   /api/pages/<slug>/fields/reorder/      {"order": [field ids]}
@@ -95,7 +95,7 @@ class PageViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         # explicit order_by: Django drops Meta.ordering from GROUP BY queries such as this count
-        qs = Page.objects.select_related("status_profile").annotate(record_count=Count("records", distinct=True)).order_by("position", "id")
+        qs = Page.objects.select_related("status_profile", "parent").annotate(record_count=Count("records", distinct=True)).order_by("position", "id")
         if not self.request.user.is_admin:
             qs = qs.filter(is_published=True)
         return qs
@@ -125,6 +125,9 @@ class PageViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         page = self.get_object()
+        if page.children.exists():
+            names = ", ".join(page.children.values_list("title", flat=True)[:10])
+            return Response({"detail": f"This page has sub-pages ({names}). Move or delete them first."}, status=status.HTTP_409_CONFLICT)
         users = Field.objects.filter(reference_page=page).exclude(page=page).select_related("page")  # links and summaries
         if users.exists():
             names = ", ".join(sorted({f"{f.page.title} → {f.label}" for f in users}))
@@ -148,6 +151,8 @@ class PageViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         position = (page.fields.aggregate(m=Max("position"))["m"] or 0) + 1
         field = serializer.save(page=page, position=position)
+        if field.is_parent_link:
+            _sync_parents(page)
         _recalculate_if_derived(field)
         if not page.title_field and field.type in ("text", "email"):
             page.title_field = field.key  # first text field names the records until the admin picks another
@@ -184,7 +189,11 @@ class FieldViewSet(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, mixins.De
     queryset = Field.objects.select_related("page", "reference_page")
 
     def perform_update(self, serializer):
+        was = (serializer.instance.is_parent_link, serializer.instance.reference_page_id)
         field = serializer.save()
+        if field.is_parent_link or was[0]:
+            if was != (field.is_parent_link, field.reference_page_id):
+                _sync_parents(field.page)
         _recalculate_if_derived(field)
 
     def perform_destroy(self, field):
@@ -194,6 +203,8 @@ class FieldViewSet(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, mixins.De
             raise Conflict(f"'{field.label}' is still used by: {'; '.join(users)}. Change those first.")
         with transaction.atomic():
             field.delete()  # values stay inside old records' data, hidden; re-adding the same key shows them again
+            if field.is_parent_link:
+                _sync_parents(page)
             if page.title_field == field.key:
                 page.title_field = ""
                 page.save(update_fields=["title_field", "updated"])
@@ -201,6 +212,13 @@ class FieldViewSet(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, mixins.De
 
 def next_page_position():
     return (Page.objects.aggregate(m=Max("position"))["m"] or 0) + 1
+
+
+def _sync_parents(page):
+    """The page's parent link changed: its records' Record.parent follows (records inside records)."""
+    from apps.records.services import sync_parents  # noqa: PLC0415
+
+    sync_parents(page)
 
 
 def _recalculate_if_derived(field):

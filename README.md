@@ -20,6 +20,8 @@ back/sqlite2postgres.sh   move SQLite data to PostgreSQL
 
 - **Page builder:** pages, modules, icons, record numbers (`SO-{yyyy}-{seq:5}`), drag & drop fields, live preview.
 - **17 field types:** text, number, money, date, dropdown, link to another page, person, files, calculated, summary of linked records, and more.
+- **Pages inside pages:** any page can sit inside another, as deep as needed (`Warehouse › Stock › Bins › …`). Sidebar, builder and menu order show the tree; a page lists its sub-pages.
+- **Records inside records:** mark a link field as the page's *parent link* and its records belong to the linked record (order lines in an order, steps in a task …). The parent shows them as a table with **+ Add**, children show breadcrumbs, deleting a parent deletes everything inside it. A parent link to the same page nests records without limit (tasks and sub-tasks). Stored in an indexed `Record.parent` column, so it stays fast on large databases.
 - **Related records:** each record lists the records that link to it.
 - **Icons:** react-icons packs and your own SVGs.
 - **App templates:** whole apps as JSON (`back/apps/builder/app_templates/`). Ships with a repair lab app.
@@ -63,7 +65,7 @@ cp front/.env.example front/.env
 ./run-app.sh                       # or: ./run-app.sh back | front
 ```
 
-For local testing only. First run installs everything and loads demo pages. Ctrl+C stops everything.
+For local testing only. First run installs everything and creates the administrator; it starts with no pages, you build your own in the page builder. Ctrl+C stops everything.
 
 By hand:
 
@@ -73,7 +75,6 @@ python -m venv .venv && .venv/Scripts/activate        # macOS/Linux: source .ven
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py create_admin                          # from ADMIN_* in .env
-python manage.py seed_demo                             # optional demo pages
 python manage.py runserver                             # http://localhost:BACKEND_PORT
 
 cd ../front

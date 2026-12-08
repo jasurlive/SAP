@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { FiGrid, FiList, FiPlus } from 'react-icons/fi'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { FiCornerDownRight, FiGrid, FiList, FiPlus } from 'react-icons/fi'
 import { useGet } from '../../hooks/GET/useGet'
 import { refreshPages, usePages } from '../../hooks/GET/usePages'
 import { pageIcon } from '../../lib/icons'
 import { timeAgo } from '../../lib/format'
+import { buildTree, flatten } from '../../lib/pageTree'
 import type { Schema } from '../../lib/types'
 import Modal from '../../shared/Modal'
 import { EmptyState, ErrorState, Skeleton } from '../../shared/States'
@@ -16,10 +17,17 @@ export default function BuilderHome() {
   const navigate = useNavigate()
   const pages = usePages()
   const schema = useGet<Schema>('/builder/schema/')
-  const [creating, setCreating] = useState(false)
+  // /builder?parent=<slug> ("+ Sub-page" on a page) opens the new page form inside that page
+  const [params, setParams] = useSearchParams()
+  const [creating, setCreating] = useState<false | { parent: string | null }>(() => (params.get('parent') ? { parent: params.get('parent') } : false))
+  const closeCreate = () => {
+    setCreating(false)
+    if (params.has('parent')) setParams({}, { replace: true })
+  }
   const [gallery, setGallery] = useState(false)
   const [ordering, setOrdering] = useState(false)
   const modules = [...new Set((pages.data ?? []).map((p) => p.module).filter(Boolean))]
+  const rows = flatten(buildTree(pages.data ?? [])) // the page tree, each page after its parent
 
   return (
     <div className="page-container">
@@ -34,7 +42,7 @@ export default function BuilderHome() {
         <button type="button" className="btn" onClick={() => setGallery(true)}>
           <FiGrid /> App templates
         </button>
-        <button type="button" className="btn btn-primary" onClick={() => setCreating(true)} disabled={!schema.data}>
+        <button type="button" className="btn btn-primary" onClick={() => setCreating({ parent: null })} disabled={!schema.data}>
           <FiPlus /> New page
         </button>
       </header>
@@ -45,7 +53,7 @@ export default function BuilderHome() {
         <Skeleton rows={5} height="2.4rem" />
       ) : pages.data.length === 0 ? (
         <EmptyState title="No pages yet" text="Create a page, add fields, then publish it.">
-          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+          <button type="button" className="btn btn-primary" onClick={() => setCreating({ parent: null })}>
             <FiPlus /> New page
           </button>
         </EmptyState>
@@ -60,13 +68,16 @@ export default function BuilderHome() {
                 <th>Workflow</th>
                 <th>Status</th>
                 <th>Updated</th>
+                <th aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
-              {pages.data.map((p) => (
+              {rows.map(({ page: p, depth }) => (
                 <tr key={p.slug} className="is-clickable" onClick={() => navigate(`/builder/${p.slug}`)}>
                   <td>
-                    <Link to={`/builder/${p.slug}`} className="cell-page" onClick={(e) => e.stopPropagation()}>
+                    <Link to={`/builder/${p.slug}`} className="cell-page" onClick={(e) => e.stopPropagation()}
+                      style={{ paddingLeft: `${Math.min(depth, 10) * 1.25}rem` }}>
+                      {depth > 0 && <FiCornerDownRight className="ui-muted" aria-label="inside" />}
                       <span className="page-icon is-small">{pageIcon(p.icon)}</span>
                       <span>
                         <strong>{p.title}</strong>
@@ -79,6 +90,15 @@ export default function BuilderHome() {
                   <td>{p.status_profile}</td>
                   <td>{p.is_published ? <span className="ui-badge status-badge status-approved">published</span> : <span className="ui-badge is-muted">draft</span>}</td>
                   <td className="ui-muted">{timeAgo(p.updated)}</td>
+                  <td>
+                    <button type="button" className="btn btn-sm" disabled={!schema.data} title={`New page inside ${p.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setCreating({ parent: p.slug })
+                      }}>
+                      <FiPlus /> Sub-page
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -94,11 +114,14 @@ export default function BuilderHome() {
         {ordering && pages.data && <MenuOrder pages={pages.data} />}
       </Modal>
 
-      <Modal open={creating} onClose={() => setCreating(false)} title="New page">
-        {schema.data && (
+      <Modal open={!!creating} onClose={closeCreate} title={creating && creating.parent ? 'New sub-page' : 'New page'}>
+        {schema.data && creating && (
           <PageSettingsForm
+            key={creating.parent ?? ''}
+            pages={pages.data ?? []}
+            parent={creating.parent}
             modules={modules}
-            onCancel={() => setCreating(false)}
+            onCancel={closeCreate}
             onSaved={(page) => {
               refreshPages()
               navigate(`/builder/${page.slug}`)

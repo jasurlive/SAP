@@ -40,7 +40,7 @@ class FieldSerializer(serializers.ModelSerializer):
         fields = [
             "id", "key", "label", "type", "required", "help_text", "placeholder", "default", "options", "validators",
             "reference_page", "reference_page_title", "width", "show_in_list", "section", "position",
-            "visible_when", "required_when", "readonly_when", "expression", "result_type", "rollup",
+            "visible_when", "required_when", "readonly_when", "expression", "result_type", "rollup", "is_parent_link",
         ]
         read_only_fields = ["position"]
 
@@ -98,6 +98,12 @@ class FieldSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"reference_page": ["Pick the page this field links to." if not is_rollup else "Pick the page whose records are summarised."]})
         else:
             data["reference_page"] = None
+
+        # the parent link: records of this page belong to a record of the linked page (one such link per page)
+        parent_link = bool(get("is_parent_link", False)) and bool(fieldtypes.TYPES[field_type].get("reference")) and not is_rollup
+        if parent_link and page.fields.filter(is_parent_link=True).exclude(pk=getattr(self.instance, "pk", None)).exists():
+            raise serializers.ValidationError({"is_parent_link": ["Another field of this page is already its parent link."]})
+        data["is_parent_link"] = parent_link
 
         # expressions: every name must be a field of this page (or of a linked page, through the link)
         others = [f for f in page.fields.select_related("reference_page") if not self.instance or f.pk != self.instance.pk]
@@ -389,11 +395,12 @@ class PageSerializer(serializers.ModelSerializer):
     workflow_enabled = serializers.SerializerMethodField()
     status_map = serializers.DictField(child=serializers.CharField(), write_only=True, required=False)
     number_example = serializers.SerializerMethodField()
+    parent = serializers.SlugRelatedField(slug_field="slug", queryset=Page.objects.all(), required=False, allow_null=True)
 
     class Meta:
         model = Page
         fields = [
-            "id", "slug", "title", "description", "module", "icon", "number_pattern", "number_reset", "number_example",
+            "id", "slug", "title", "description", "parent", "module", "icon", "number_pattern", "number_reset", "number_example",
             "title_field", "status_profile", "workflow_enabled", "status_map", "is_published", "position", "created", "updated",
             "record_count", "permissions",
         ]
@@ -446,6 +453,13 @@ class PageSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(str(exc)) from exc
 
     def validate(self, data):
+        # the page tree: as deep as needed, but never a loop; a sub-page sits in its parent's module
+        parent = data.get("parent", getattr(self.instance, "parent", None))
+        if parent is not None:
+            if self.instance and (parent.pk == self.instance.pk or parent.pk in self.instance.descendant_ids()):
+                raise serializers.ValidationError({"parent": ["A page can't be inside itself or one of its own sub-pages."]})
+            data["module"] = parent.module
+
         pattern = data.get("number_pattern", getattr(self.instance, "number_pattern", "{seq:5}"))
         reset = data.get("number_reset", getattr(self.instance, "number_reset", "never"))
         if reset in ("yearly", "monthly") and "{yyyy}" not in pattern and "{yy}" not in pattern:
@@ -491,7 +505,11 @@ class PageSerializer(serializers.ModelSerializer):
                         r.status = new
                         r.version += 1
                     Record.objects.bulk_update(records, ["status", "version"])
-            return super().update(page, validated)
+            page = super().update(page, validated)
+            below = page.descendant_ids()
+            if below:  # sub-pages follow their top page's module
+                Page.objects.filter(pk__in=below).exclude(module=page.module).update(module=page.module)
+            return page
 
     def create(self, validated):
         validated.pop("status_map", None)
@@ -509,6 +527,20 @@ class PageDetailSerializer(PageSerializer):
         data["workflow"] = Workflow.load(page.status_profile_id).describe()
         data["rules"] = RuleSerializer(page.rules.all(), many=True).data
         user = self.context["request"].user
+        visible = (lambda p: True) if user.is_admin else (lambda p: p.is_published)
+        data["ancestors"] = [
+            {"slug": p.slug, "title": p.title, "icon": p.icon} for p in reversed(page.ancestors()) if visible(p)
+        ]
+        children = [p for p in page.children.annotate(record_count=Count("records")).order_by("position", "id") if visible(p)]
+        below = Page.objects.filter(parent__in=[p.pk for p in children])  # their own sub-pages, counted per child
+        if not user.is_admin:
+            below = below.filter(is_published=True)
+        child_counts = dict(below.values_list("parent").annotate(n=Count("id")))
+        data["children"] = [
+            {"slug": p.slug, "title": p.title, "icon": p.icon, "description": p.description, "is_published": p.is_published,
+             "record_count": p.record_count, "child_count": child_counts.get(p.pk, 0)}
+            for p in children
+        ]
         if user.is_admin:
             data["status_counts"] = dict(page.records.values_list("status").annotate(n=Count("id")))
         return data

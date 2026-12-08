@@ -97,9 +97,10 @@ def create_record(page, user, raw):
         result = ctx.validate(raw, user=user, action="create")
         result.raise_errors()
         data = result.data
+        parent_id = _parent_id(ctx, data)
         number, number_text = _allocate_number(page)
         record = Record(
-            page=page, number=number, number_text=number_text, data=data, title=_title(page, data),
+            page=page, number=number, number_text=number_text, data=data, title=_title(page, data), parent_id=parent_id,
             search_text=_search_text(ctx.fields, data, number_text),
             status=ctx.workflow.initial.key, created_by=user, updated_by=user,
         )
@@ -138,6 +139,7 @@ def update_record(record, user, raw, version=None):
         changes = _diff(ctx.fields, before, data)
         if not changes:
             return record
+        record.parent_id = _parent_id(ctx, data, record)
         record.data = data
         record.title = _title(page, data)
         record.search_text = _search_text(ctx.fields, data, record.display_number)
@@ -206,28 +208,134 @@ def transitions_data(ctx, record, user):
     return moves
 
 
-def referencing_records(record):
-    """Records on other pages (or this one) whose link fields point at `record`."""
-    found = []
-    for field in Field.objects.filter(reference_page_id=record.page_id, type="reference").select_related("page"):
-        for other in Record.objects.filter(page=field.page, **{f"data__{field.key}": record.pk}).select_related("page")[:5]:
-            found.append(f"{other.page.title} {other.display_number}")
+# ---------------------------------------------------------------- parent links (records inside records)
+
+
+def _parent_id(ctx, data, record=None):
+    """The parent record of `data` on a page with a parent link, refusing to put a record inside itself."""
+    link = ctx.parent_link
+    value = data.get(link.key) if link else None
+    if not isinstance(value, int) or isinstance(value, bool):
+        return None
+    if record is not None and link.reference_page_id == record.page_id:
+        if value == record.pk or record.pk in ancestor_ids(value):
+            raise serializers.ValidationError({"data": {link.key: "A record can't be inside itself or one of its own sub-records."}})
+    return value
+
+
+def ancestor_ids(record_id):
+    """Parent first, root last; stops on a loop (which saving never creates)."""
+    out, current = [], record_id
+    while len(out) < Page.MAX_DEPTH:
+        current = Record.objects.filter(pk=current).values_list("parent_id", flat=True).first()
+        if current is None or current == record_id or current in out:
+            break
+        out.append(current)
+    return out
+
+
+def descendant_ids(record_id):
+    """Every record below this one, at any depth and on any page, parents before their children."""
+    found, seen, level = [], {record_id}, [record_id]
+    while level:
+        level = [pk for pk in Record.objects.filter(parent_id__in=level).values_list("pk", flat=True) if pk not in seen]
+        seen.update(level)
+        found.extend(level)
     return found
 
 
+def sync_parents(page):
+    """After a parent link was set, changed or removed: fill Record.parent of every record of `page` from its
+    data. Values that point nowhere, or that would make a loop, are left out (the link value itself stays)."""
+    ctx = PageContext(page)
+    link = ctx.parent_link
+    records = Record.objects.filter(page=page)
+    if link is None:
+        records.exclude(parent=None).update(parent=None)
+        return
+    valid = set(Record.objects.filter(page_id=link.reference_page_id).values_list("pk", flat=True))
+    parent_of = {}
+    for pk, value in records.values_list("pk", f"data__{link.key}").iterator(chunk_size=2000):
+        ok = isinstance(value, int) and not isinstance(value, bool) and value in valid and value != pk
+        parent_of[pk] = value if ok else None
+    if link.reference_page_id == page.pk:  # records of the same page: break loops the old data may have
+        for pk in parent_of:
+            seen, current = {pk}, parent_of[pk]
+            while current is not None:
+                if current in seen:
+                    parent_of[pk] = None
+                    break
+                seen.add(current)
+                current = parent_of.get(current)
+    by_parent = {}
+    for pk, parent in parent_of.items():
+        by_parent.setdefault(parent, []).append(pk)
+    with transaction.atomic():
+        for parent, ids in by_parent.items():
+            for start in range(0, len(ids), 500):
+                Record.objects.filter(pk__in=ids[start:start + 500]).update(parent_id=parent)
+
+
+def _linked_from_outside(records, doomed):
+    """Records outside `doomed` whose (non-parent) link fields point at one of `records`."""
+    by_page = {}
+    for r in records:
+        by_page.setdefault(r.page_id, []).append(r.pk)
+    found = []
+    for page_id, ids in by_page.items():
+        for field in Field.objects.filter(reference_page_id=page_id, type="reference", is_parent_link=False).select_related("page"):
+            for start in range(0, len(ids), 500):
+                others = (Record.objects.filter(page=field.page, **{f"data__{field.key}__in": ids[start:start + 500]})
+                          .exclude(pk__in=doomed).select_related("page")[:5])
+                found += [f"{o.page.title} {o.display_number}" for o in others]
+                if len(found) >= 5:
+                    return found[:5]
+    return found
+
+
+def referencing_records(record):
+    """Records whose link fields point at `record` (sub-records excluded: they go with it)."""
+    return _linked_from_outside([record], {record.pk})
+
+
 def delete_record(record, user):
+    """Delete the record and every record inside it (child records, at any depth), or nothing."""
     if not PageContext(record.page).workflow.can_delete(record, user):
         raise PermissionDenied("You can't delete this record in its current state.")
     with transaction.atomic():
         record = Record.objects.select_for_update().select_related("page").get(pk=record.pk)
-        users = referencing_records(record)
+        below = descendant_ids(record.pk)
+        children = []
+        for start in range(0, len(below), 500):
+            children += Record.objects.filter(pk__in=below[start:start + 500]).select_related("page", "page__status_profile")
+        doomed = {record.pk, *below}
+
+        workflows, refused = {}, []
+        for child in children:
+            wf = workflows.setdefault(child.page_id, PageContext(child.page).workflow)
+            if not wf.can_delete(child, user):
+                refused.append(f"{child.page.title} {child.display_number}")
+        if refused:
+            raise PermissionDenied(f"Records inside this one can't be deleted in their current state: {', '.join(refused[:5])}.")
+        users = _linked_from_outside([record, *children], doomed)
         if users:
-            raise Conflict(f"Other records link to this one: {', '.join(users)}. Change them first.")
-        _audit(record, user, AuditEvent.Action.DELETED)
-        files = [a.file for a in record.attachments.all()]
-        page_id, data = record.page_id, dict(record.data)
+            raise Conflict(f"Other records link to this one or to records inside it: {', '.join(users)}. Change them first.")
+
+        note = f"Deleted with {record.page.title} {record.display_number}"
+        AuditEvent.objects.bulk_create(
+            [AuditEvent(page_id=c.page_id, record=c, record_number=c.display_number, record_title=c.title, actor=user,
+                        action=AuditEvent.Action.DELETED, note=note[:500]) for c in children]
+        )
+        _audit(record, user, AuditEvent.Action.DELETED, note=f"With {len(children)} records inside it" if children else "")
+        all_ids = [record.pk, *below]
+        files = [a.file for i in range(0, len(all_ids), 500) for a in Attachment.objects.filter(record_id__in=all_ids[i:i + 500])]
+        gone = [(r.page_id, dict(r.data)) for r in [record, *children]]
+        deepest_first = below[::-1]  # breadth-first order reversed: children go before their parents
+        for i in range(0, len(deepest_first), 500):
+            Record.objects.filter(pk__in=deepest_first[i:i + 500]).delete()
         record.delete()
-        refresh_dependents(page_id, data, {})
+        for page_id, data in gone:
+            refresh_dependents(page_id, data, {}, skip=doomed)
         transaction.on_commit(lambda: [f.delete(save=False) for f in files])
 
 
@@ -253,11 +361,11 @@ def _sync_files(ctx, record, before):
 # ---------------------------------------------------------------- rollups and formulas kept up to date
 
 
-def refresh_dependents(page_id, before, after, depth=0):
+def refresh_dependents(page_id, before, after, depth=0, skip=frozenset()):
     """A record of page `page_id` changed from `before` to `after` (dicts of data; {} = didn't exist).
     Recalculate the rollups of the records it links to (old and new link), then their formulas, and go on
     to whatever rolls those up. Runs in the caller's transaction. Derived values don't bump `version`:
-    people never send them, so nobody's edit is lost."""
+    people never send them, so nobody's edit is lost. `skip`: ids being deleted, not worth recalculating."""
     if depth >= MAX_DEPTH:
         return
     rollups = Field.objects.filter(type="rollup", reference_page_id=page_id).select_related("page")
@@ -269,7 +377,7 @@ def refresh_dependents(page_id, before, after, depth=0):
             targets.setdefault(field.page_id, (field.page, set()))[1].update(ids)
     for target_page, ids in targets.values():
         ctx = PageContext(target_page)
-        for target in Record.objects.select_for_update().filter(page=target_page, pk__in=ids):
+        for target in Record.objects.select_for_update().filter(page=target_page, pk__in=ids - skip):
             _rederive(ctx, target, depth)
 
 

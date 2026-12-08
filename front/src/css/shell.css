@@ -123,6 +123,41 @@
   margin-left: auto;
 }
 
+/* a top-level page: a hollow dot when it's a draft, a count when pages sit inside it (they open from its screen) */
+.side-draft {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+
+.side-count {
+  flex-shrink: 0;
+  min-width: 1.4rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+.side-draft + .side-count {
+  margin-left: 0.4rem;
+}
+
+.side-link > .side-count:not(.side-draft + .side-count) {
+  margin-left: auto;
+}
+
+.side-link.active .side-count {
+  background: var(--bg-elev);
+  color: var(--accent);
+}
+
 .side-foot {
   padding: 0.5rem;
   border-top: 1px solid var(--border);

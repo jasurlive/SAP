@@ -28,7 +28,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from apps.builder import fieldtypes
-from apps.builder.models import StatusProfile
+from apps.builder.models import Field, StatusProfile
 from apps.core import expr
 
 from .models import Record
@@ -215,6 +215,8 @@ class PageContext:
         self._rollups = {}
         self.computed_order = _computed_order(self.fields)
         self.rollup_fields = [f for f in self.fields if f.type == "rollup"]
+        # the link that makes records children of another record (builder Field.is_parent_link), or None
+        self.parent_link = next((f for f in self.fields if f.is_parent_link and f.type == "reference" and f.reference_page_id), None)
 
     # ---- expressions
 
@@ -290,8 +292,6 @@ class PageContext:
 
     def _types(self, page_id):
         if page_id not in self._ref_types:
-            from apps.builder.models import Field  # noqa: PLC0415
-
             self._ref_types[page_id] = {f.key: (f.type, f.result_type) for f in Field.objects.filter(page_id=page_id)}
         return self._ref_types[page_id]
 
@@ -306,7 +306,12 @@ class PageContext:
             return self._rollups[cache_key]
         compiled = self.compiled(field, cfg.get("filter", ""))
         types = self._types(field.reference_page_id)
-        rows = Record.objects.filter(page_id=field.reference_page_id, **{f"data__{cfg['link']}": record_id}).values_list("data", "status")
+        rows = Record.objects.filter(page_id=field.reference_page_id)
+        if Field.objects.filter(page_id=field.reference_page_id, key=cfg["link"], is_parent_link=True).exists():
+            rows = rows.filter(parent_id=record_id)  # child records: the indexed column
+        else:
+            rows = rows.filter(**{f"data__{cfg['link']}": record_id})
+        rows = rows.values_list("data", "status")
         count, values = 0, []
         for data, status in rows.iterator(chunk_size=1000):
             if compiled:

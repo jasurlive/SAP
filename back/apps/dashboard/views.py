@@ -40,7 +40,8 @@ def _open_statuses(workflow):
 @api_view(["GET"])
 def dashboard(request):
     user = request.user
-    pages = Page.objects.all() if user.is_admin else Page.objects.filter(is_published=True)
+    pages = Page.objects.select_related("parent")
+    pages = pages if user.is_admin else pages.filter(is_published=True)
     pages = list(pages)
     page_ids = [p.pk for p in pages]
     records = Record.objects.filter(page_id__in=page_ids)
@@ -62,6 +63,7 @@ def dashboard(request):
             mine_q |= Q(page_id=p.pk, status__in=open_statuses)
         tiles.append({
             "slug": p.slug, "title": p.title, "description": p.description, "module": p.module or "General",
+            "parent": p.parent.slug if p.parent_id else None,
             "icon": p.icon, "is_published": p.is_published, "workflow_enabled": wf.has_transitions,
             "count": sum(by_status.values()), "by_status": by_status,
             "waiting": sum(n for key, n in by_status.items() if key in waiting),

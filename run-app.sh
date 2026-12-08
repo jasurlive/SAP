@@ -14,7 +14,8 @@
 # Needs back/.env (and front/.env for the frontend) written by you: it stops and says so if
 # one is missing, it never copies .env.example. First run then sets things up: creates
 # back/.venv, installs Python and npm dependencies, applies migrations, creates the
-# administrator from ADMIN_* in back/.env and loads the demo pages (once, seed_demo).
+# administrator from ADMIN_* in back/.env. No pages are made for you: admins build their own
+# in the page builder (or install an app template there).
 #
 # Usage: ./run-app.sh            # backend + frontend
 #        ./run-app.sh back       # backend only
@@ -165,8 +166,6 @@ setup_back() {
   "$VENV_PY" manage.py migrate --noinput
   # administrator from ADMIN_* in back/.env (only created once, never overwritten)
   "$VENV_PY" manage.py create_admin
-  # demo pages (Customers, Products, Sales orders); pages that already exist are left alone
-  "$VENV_PY" manage.py seed_demo
 }
 
 setup_front() {

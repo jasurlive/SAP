@@ -1,4 +1,3 @@
-from django.core.management import call_command
 from rest_framework.test import APITestCase
 
 from apps.accounts.tests import make_user
@@ -160,11 +159,3 @@ class RecordApiTests(APITestCase):
         self.assertEqual(len(res.data["per_day"]), 14)
         self.assertEqual(res.data["per_day"][-1]["count"], 1)
 
-
-class SeedDemoTests(APITestCase):
-    def test_seed_demo_runs_twice(self):
-        make_user("boss", role="admin")
-        call_command("seed_demo", verbosity=0)
-        call_command("seed_demo", verbosity=0)
-        orders = Page.objects.get(slug="sales-orders")
-        self.assertEqual(sorted(orders.records.values_list("status", flat=True)), ["approved", "draft", "submitted"])

@@ -2,8 +2,11 @@
 
     {"format": 1, "key": "repair_lab", "title": "...", "description": "...",
      "workflows": [{"key", "label", "statuses": [...], "transitions": [...]}],         # as PUT /status-profiles/
-     "pages": [{"slug", "title", "module", "icon", "status_profile", "number_pattern", "number_reset",
+     "pages": [{"slug", "title", "parent"?, "module", "icon", "status_profile", "number_pattern", "number_reset",
                 "title_field", "fields": [...as POST /pages/<slug>/fields/], "rules": [...]}]}
+
+`parent` is the slug of another page (in the template or already installed): the page goes inside it.
+A field with "is_parent_link": true makes its records children of the linked record.
 
 Installing goes through the same serializers as the builder UI, so a template can't create anything the
 builder would refuse. Everything happens in one transaction: a broken template leaves nothing behind.
@@ -121,6 +124,24 @@ def install(package, user):
             if len(left) == len(pending):
                 raise PackageError(" | ".join(errors))
             pending = left
+
+        for page, spec in pages:
+            if parent_slug := spec.get("parent"):
+                parent = Page.objects.filter(slug=parent_slug).first()
+                if parent is None or parent.pk == page.pk:
+                    raise PackageError(f"Page {page.slug}: no parent page {parent_slug!r}.")
+                page.parent = parent
+                page.save(update_fields=["parent"])
+        for page, spec in pages:  # modules follow the top page of each tree
+            seen, top = {page.pk}, page
+            while top.parent_id:
+                if top.parent_id in seen:
+                    raise PackageError(f"Page {page.slug}: its parent pages make a loop.")
+                seen.add(top.parent_id)
+                top = Page.objects.get(pk=top.parent_id)
+            if top.pk != page.pk and page.module != top.module:
+                page.module = top.module
+                page.save(update_fields=["module"])
 
         for page, spec in pages:
             if title_field := spec.get("title_field"):

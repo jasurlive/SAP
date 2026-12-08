@@ -75,6 +75,8 @@ export type FieldDef = {
   result_type: ResultType | ''
   // rollup fields only: summary of the records of `reference_page` whose `link` field points here
   rollup: RollupDef | null
+  // link fields only: records of this page sit inside the linked record (one per page)
+  is_parent_link: boolean
 }
 
 export type StatusCategory = 'open' | 'active' | 'done' | 'cancelled'
@@ -145,6 +147,7 @@ export type PageDef = {
   slug: string
   title: string
   description: string
+  parent: string | null // slug of the page this one sits inside; pages nest as deep as needed
   module: string
   icon: string
   number_pattern: string
@@ -163,7 +166,12 @@ export type PageDef = {
   workflow?: WorkflowInfo
   rules?: RuleDef[]
   status_counts?: Record<string, number>
+  // only on a single page (GET /pages/<slug>/)
+  ancestors?: PageLink[]
+  children?: (PageLink & { description: string; is_published: boolean; record_count: number; child_count: number })[]
 }
+
+export type PageLink = { slug: string; title: string; icon: string }
 
 export type RefInfo = { id: number; number: string; title: string }
 
@@ -195,6 +203,21 @@ export type RecordRow = {
   updated_by: { id: number; name: string } | null
   // only on a single record (GET records/<id>/), not in lists
   permissions?: { can_edit: boolean; can_delete: boolean; transitions: Transition[]; editable_fields: string[] }
+  // the records this one sits inside, top first (page is null when it can't be opened)
+  ancestors?: { id: number; number: string; title: string; page: PageLink | null }[]
+  // in child tables: how many records sit inside this one
+  inside?: number
+}
+
+// GET records/<id>/children/: records inside a record, per page whose parent link points here
+export type ChildGroup = {
+  page: PageLink & { title_field: string; workflow_enabled: boolean }
+  field: { key: string; label: string }
+  title_label: string
+  columns: FieldDef[]
+  count: number
+  can_create: boolean
+  records: RecordRow[]
 }
 
 // POST records/preview/: the server's verdict on unsaved values
@@ -252,6 +275,7 @@ export type Dashboard = {
     title: string
     description: string
     module: string
+    parent: string | null
     icon: string
     is_published: boolean
     workflow_enabled: boolean

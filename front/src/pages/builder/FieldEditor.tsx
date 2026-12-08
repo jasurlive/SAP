@@ -12,7 +12,7 @@ type Draft = Omit<FieldDef, 'id' | 'position' | 'reference_page_title'>
 const BLANK: Draft = {
   key: '', label: '', type: 'text', required: false, help_text: '', placeholder: '', default: null, options: [],
   validators: {}, reference_page: null, width: 'full', show_in_list: true, section: '',
-  visible_when: '', required_when: '', readonly_when: '', expression: '', result_type: '', rollup: null,
+  visible_when: '', required_when: '', readonly_when: '', expression: '', result_type: '', rollup: null, is_parent_link: false,
 }
 
 const NEW_ROLLUP: RollupDef = { link: '', agg: 'count', field: '', filter: '' }
@@ -74,6 +74,7 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
     const validators = Object.fromEntries(Object.entries(d.validators).filter(([k]) => spec.validators.includes(k)))
     setD((old) => ({
       ...old, type, validators, default: null, reference_page: spec.needs_reference ? old.reference_page : null,
+      is_parent_link: type === 'reference' && old.is_parent_link,
       result_type: spec.computed && !spec.rollup ? old.result_type || 'decimal' : '',
       rollup: spec.rollup ? old.rollup ?? NEW_ROLLUP : null,
     }))
@@ -151,6 +152,23 @@ export default function FieldEditor({ page, field, schema, pages, onSaved, onCan
             ))}
           </select>
           {err('reference_page')}
+        </label>
+      )}
+
+      {d.type === 'reference' && (
+        <label className="ui-check">
+          <input type="checkbox" checked={d.is_parent_link} onChange={(e) => set('is_parent_link', e.target.checked)}
+            disabled={!d.is_parent_link && (page.fields ?? []).some((f) => f.is_parent_link && f.id !== field?.id)} />
+          <span>
+            Parent link: each record sits inside the linked record
+            <small className="ui-hint">
+              {' '}
+              The linked record lists these records as a table with “+ Add”, and deleting it deletes them too.
+              {d.reference_page === page.slug && ' Linking to this same page nests records in records as deep as you like (tasks and sub-tasks).'}
+              {(page.fields ?? []).some((f) => f.is_parent_link && f.id !== field?.id) && ' Another field of this page is already its parent link.'}
+            </small>
+          </span>
+          {err('is_parent_link')}
         </label>
       )}
 

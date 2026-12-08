@@ -15,6 +15,9 @@ class Record(TimeStampedModel):
     number = models.PositiveIntegerField()  # per page, always increasing: ordering and the unique row id
     number_text = models.CharField(max_length=40)  # formatted with the page's pattern when created; never renamed
     data = models.JSONField(default=dict)
+    # copy of the page's parent link value (builder Field.is_parent_link), as a real column: indexed and joined
+    # for child tables, breadcrumbs and cascading deletes. services keeps it in step with `data`.
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="children")
     title = models.CharField(max_length=255, blank=True)  # copy of the title field, for lists and links
     search_text = models.TextField(blank=True)  # lowercased values, for ?search=
     status = models.CharField(max_length=50)  # a Status.key of the page's status profile (see apps.records.workflow)
@@ -28,7 +31,7 @@ class Record(TimeStampedModel):
             models.UniqueConstraint(fields=["page", "number"], name="unique_record_number_per_page"),
             models.UniqueConstraint(fields=["page", "number_text"], name="unique_record_number_text_per_page"),
         ]
-        indexes = [models.Index(fields=["page", "status"]), models.Index(fields=["page", "-created"])]
+        indexes = [models.Index(fields=["page", "status"]), models.Index(fields=["page", "-created"]), models.Index(fields=["parent", "page"])]
 
     def __str__(self):
         return f"{self.display_number} {self.title}".strip()

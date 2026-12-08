@@ -131,7 +131,10 @@ def default_profile_id():
 
 
 class Page(TimeStampedModel):
-    """A screen people fill in: its fields are defined in the builder, its rows are records.Record."""
+    """A screen people fill in: its fields are defined in the builder, its rows are records.Record.
+    Pages form a tree (`parent`), as deep as needed; a sub-page has its parent's module."""
+
+    MAX_DEPTH = 100  # a guard for walking the tree, not a design limit
 
     slug = models.SlugField(max_length=50, unique=True, validators=[slug_validator])
     title = models.CharField(max_length=80)
@@ -145,6 +148,8 @@ class Page(TimeStampedModel):
     status_profile = models.ForeignKey(StatusProfile, on_delete=models.PROTECT, related_name="pages", default=default_profile_id)
     is_published = models.BooleanField(default=False, help_text="Only admins see unpublished pages")
     position = models.PositiveIntegerField(default=0)
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="children",
+                               help_text="Shown inside this page in the menu; empty = top level")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
     class Meta:
@@ -160,6 +165,23 @@ class Page(TimeStampedModel):
     @property
     def workflow_enabled(self):
         return self.status_profile.transitions.exists()
+
+    def ancestors(self):
+        """Parent first, root last."""
+        out, page, seen = [], self.parent, {self.pk}
+        while page is not None and page.pk not in seen and len(out) < self.MAX_DEPTH:
+            out.append(page)
+            seen.add(page.pk)
+            page = page.parent
+        return out
+
+    def descendant_ids(self):
+        """Every page below this one, at any depth."""
+        found, level = set(), {self.pk}
+        while level:
+            level = set(Page.objects.filter(parent_id__in=level).values_list("pk", flat=True)) - found - {self.pk}
+            found |= level
+        return found
 
 
 class Field(TimeStampedModel):
@@ -193,6 +215,10 @@ class Field(TimeStampedModel):
     # rollup fields: {"link": key of the link field on reference_page pointing here, "agg": count|sum|min|max|avg,
     #                 "field": key summed on reference_page, "filter": expression over those records}
     rollup = models.JSONField(null=True, blank=True)
+    # a link field marked as the parent link: each record belongs to the linked record (order lines to their
+    # order). The parent shows them as a table, deleting it deletes them. At most one per page; it may point
+    # at its own page, which nests records as deep as needed (tasks and sub-tasks).
+    is_parent_link = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["position", "id"]

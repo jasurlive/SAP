@@ -1,5 +1,5 @@
 # RECORDS API, always under a page:  /api/pages/<page_slug>/records/...
-#   GET    records/                 ?search= &status= &mine=true &field.<key>=value &ordering=-created|number|<key> &page=
+#   GET    records/                 ?search= &status= &mine=true &field.<key>=value &parent=<id>|none &ordering=-created|number|<key> &page=
 #   POST   records/                 {"data": {...}}
 #   GET    records/export/          same filters, CSV download
 #   GET    records/lookup/          ?search= or ?ids=1,2  -> [{id, number, title}] for link pickers
@@ -9,9 +9,11 @@
 #   POST   records/preview/         {"data": {...}, "id": optional} -> errors, computed values, hidden / read-only / required
 #   POST   records/<id>/transition/ {"transition": "approve", "note": "", "version": 3}  ("to": "<status>" still works)
 #   GET    records/<id>/history/    audit trail
+#   GET    records/<id>/children/   records inside this one, per page whose parent link points here (?limit=, max 200)
+#   (a record's detail has `ancestors`: the records it sits inside, top first)
 import csv
 
-from django.db.models import FloatField
+from django.db.models import Count, FloatField
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast
 from django.http import StreamingHttpResponse
@@ -23,6 +25,7 @@ from rest_framework.views import APIView
 
 from apps.builder import fieldtypes
 from apps.builder.models import Field, Page
+from apps.builder.serializers import FieldSerializer
 from apps.core.pagination import DefaultPagination
 
 from . import services
@@ -54,6 +57,8 @@ class PageScopedView(APIView):
             qs = qs.filter(status__in=value.split(","))
         if params.get("mine") == "true":
             qs = qs.filter(created_by=self.request.user)
+        if value := params.get("parent"):  # records inside a record (parent link); "none" = top level only
+            qs = qs.filter(parent=None) if value == "none" else qs.filter(parent_id=int(value) if value.isdigit() else -1)
         for name, value in params.items():
             if name.startswith("field."):
                 field = fields.get(name[6:])
@@ -90,7 +95,24 @@ class PageScopedView(APIView):
     def one(self, record):
         record.refresh_from_db()
         ctx = PageContext(record.page)
-        return record_data(record, self.request.user, ctx, resolve_references(record.page, [record]))
+        data = record_data(record, self.request.user, ctx, resolve_references(record.page, [record]))
+        data["ancestors"] = self.ancestors(record)
+        return data
+
+    def ancestors(self, record):
+        """The records this one sits inside, top first: breadcrumbs. Records of pages the person can't see
+        are named but not linked."""
+        ids = services.ancestor_ids(record.pk)
+        found = {r.pk: r for r in Record.objects.filter(pk__in=ids).select_related("page")}
+        out = []
+        for pk in reversed(ids):
+            r = found.get(pk)
+            if r is None:
+                break
+            visible = self.request.user.is_admin or r.page.is_published
+            out.append({"id": r.pk, "number": r.display_number, "title": r.title,
+                        "page": {"slug": r.page.slug, "title": r.page.title, "icon": r.page.icon} if visible else None})
+        return out
 
 
 class RecordListView(PageScopedView):
@@ -133,14 +155,54 @@ class RecordTransitionView(PageScopedView):
         return Response(self.one(record))
 
 
-class RecordRelatedView(PageScopedView):
-    """Records on other pages that link to this one ("Repair cases of this unit"), newest first, per link field.
-    Only pages the person may see; the browser offers "+ New" with the link filled in."""
+class RecordChildrenView(PageScopedView):
+    """Records inside this one: per page whose parent link points at this page, its records whose parent is
+    this record, oldest first (the order lines were added in), with the page's list columns. `inside` counts
+    each row's own children, so the browser can show that it goes deeper."""
 
     def get(self, request, page_slug, pk):
         page = self.get_page()
         record = self.get_record(page)
-        links = Field.objects.filter(type="reference", reference_page=page).select_related("page").order_by("page__title", "position")
+        try:
+            limit = max(1, min(200, int(request.query_params.get("limit", 50))))
+        except ValueError:
+            limit = 50
+        links = Field.objects.filter(type="reference", reference_page=page, is_parent_link=True).select_related("page", "page__status_profile")
+        if not request.user.is_admin:
+            links = links.filter(page__is_published=True)
+        out = []
+        for link in links.order_by("page__position", "page__id"):
+            child_page = link.page
+            ctx = PageContext(child_page)
+            qs = Record.objects.filter(page=child_page, parent=record).select_related("created_by", "updated_by", "page").order_by("number")
+            rows = records_data(ctx, qs[:limit], request.user)
+            inside = dict(Record.objects.filter(parent_id__in=[r["id"] for r in rows]).values_list("parent_id").annotate(n=Count("id")))
+            for row in rows:
+                row["inside"] = inside.get(row["id"], 0)
+            columns = [f for f in ctx.fields if f.show_in_list and f.key not in (child_page.title_field, link.key)]
+            out.append({
+                "page": {"slug": child_page.slug, "title": child_page.title, "icon": child_page.icon,
+                         "title_field": child_page.title_field, "workflow_enabled": ctx.workflow.has_transitions},
+                "field": {"key": link.key, "label": link.label},
+                "title_label": ctx.by_key[child_page.title_field].label if child_page.title_field in ctx.by_key else "",
+                "columns": FieldSerializer(columns[:6], many=True).data,
+                "count": qs.count(),
+                "can_create": request.user.has_role("member"),
+                "records": rows,
+            })
+        return Response(out)
+
+
+class RecordRelatedView(PageScopedView):
+    """Records on other pages that link to this one ("Repair cases of this unit"), newest first, per link field.
+    Only pages the person may see; the browser offers "+ New" with the link filled in. Parent links are left
+    out: their records show as child tables (RecordChildrenView)."""
+
+    def get(self, request, page_slug, pk):
+        page = self.get_page()
+        record = self.get_record(page)
+        links = (Field.objects.filter(type="reference", reference_page=page, is_parent_link=False)
+                 .select_related("page").order_by("page__title", "position"))
         if not request.user.is_admin:
             links = links.filter(page__is_published=True)
         out = []

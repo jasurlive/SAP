@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { FiArrowDown, FiArrowUp, FiDownload, FiEdit, FiPlus, FiSearch } from 'react-icons/fi'
+import { FiArrowDown, FiArrowUp, FiChevronRight, FiDownload, FiEdit, FiPlus, FiSearch, FiX } from 'react-icons/fi'
 import { useGet, type Paginated } from '../../hooks/GET/useGet'
 import { usePage } from '../../hooks/GET/usePages'
 import { useShortcuts } from '../../hooks/LOCAL/useShortcuts'
@@ -88,22 +88,39 @@ export default function RecordList() {
 
   const data = records.data
   const pages = data ? Math.max(1, Math.ceil(data.count / 25)) : 1
-  const filtered = !!(params.get('search') || params.get('status') || params.get('mine') || [...params.keys()].some((k) => k.startsWith('field.')))
+  const filtered = !!(params.get('search') || params.get('status') || params.get('mine') || params.get('parent') || [...params.keys()].some((k) => k.startsWith('field.')))
+  // a parent link to this same page nests records in records: the list can show the top level only
+  const selfNesting = fields.some((f) => f.is_parent_link && f.reference_page === slug)
+  const insideId = params.get('parent') && params.get('parent') !== 'none' ? params.get('parent') : null
 
   return (
     <div className="page-container">
       <header className="page-head">
         <span className="page-icon">{pageIcon(def.icon)}</span>
         <div className="ui-grow">
+          {!!def.ancestors?.length && (
+            <nav className="crumbs" aria-label="Inside">
+              {def.ancestors.map((a) => (
+                <Link key={a.slug} to={`/app/${a.slug}`} className="ui-link">
+                  {a.title}
+                </Link>
+              ))}
+            </nav>
+          )}
           <h1 className="page-title">
             {def.title} {!def.is_published && <span className="ui-badge is-muted">unpublished</span>}
           </h1>
           {def.description && <p className="ui-muted">{def.description}</p>}
         </div>
         {def.permissions.can_design && (
-          <Link to={`/builder/${slug}`} className="btn">
-            <FiEdit /> Design
-          </Link>
+          <>
+            <Link to={`/builder?parent=${slug}`} className="btn" title={`New page inside ${def.title}`}>
+              <FiPlus /> Sub-page
+            </Link>
+            <Link to={`/builder/${slug}`} className="btn">
+              <FiEdit /> Design
+            </Link>
+          </>
         )}
         {def.permissions.can_create && (
           <Link to={`/app/${slug}/new`} className="btn btn-primary" aria-keyshortcuts="n">
@@ -111,6 +128,34 @@ export default function RecordList() {
           </Link>
         )}
       </header>
+
+      {/* the pages inside this one: the sidebar lists top-level pages only, sub-pages open from here */}
+      {!!def.children?.length && (
+        <section className="subpages" aria-label={`Pages inside ${def.title}`}>
+          <h2 className="card-title">
+            Pages inside <span className="ui-muted">· {def.children.length}</span>
+          </h2>
+          <nav className="subpage-grid">
+            {def.children.map((c) => (
+              <Link key={c.slug} to={`/app/${c.slug}`} className="subpage" title={c.description || c.title}>
+                <span className="page-icon is-small">{pageIcon(c.icon)}</span>
+                <span className="ui-grow subpage-text">
+                  <strong>{c.title}</strong>
+                  <small className="ui-muted">
+                    {c.record_count} record{c.record_count === 1 ? '' : 's'}
+                    {!c.is_published && ' · unpublished'}
+                  </small>
+                </span>
+                {c.child_count > 0 && (
+                  <span className="subpage-more" title={`${c.child_count} page${c.child_count === 1 ? '' : 's'} inside`}>
+                    {c.child_count} <FiChevronRight aria-hidden />
+                  </span>
+                )}
+              </Link>
+            ))}
+          </nav>
+        </section>
+      )}
 
       <div className="ui-toolbar">
         <div className="ui-search-box ui-search">
@@ -126,6 +171,17 @@ export default function RecordList() {
               </button>
             ))}
           </div>
+        )}
+        {selfNesting && !insideId && (
+          <label className="ui-check">
+            <input type="checkbox" checked={params.get('parent') === 'none'} onChange={(e) => setParam('parent', e.target.checked ? 'none' : '')} />
+            Top level only
+          </label>
+        )}
+        {insideId && (
+          <button type="button" className="ui-badge filter-chip" onClick={() => setParam('parent', '')} title="Show all records">
+            Inside record #{insideId} <FiX aria-label="clear" />
+          </button>
         )}
         <label className="ui-check">
           <input type="checkbox" checked={params.get('mine') === 'true'} onChange={(e) => setParam('mine', e.target.checked ? 'true' : '')} />
