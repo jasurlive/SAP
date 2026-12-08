@@ -1,2 +1,3 @@
+# shell scripts must keep LF line endings, also in a Windows checkout (bash fails on CRLF)
 * text=auto
 *.sh text eol=lf

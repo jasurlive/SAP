@@ -46,3 +46,8 @@ Thumbs.db
 
 # uploaded record files (FILES_ROOT)
 back/uploads/
+
+# run-app.sh / install-linux.sh / sqlite2postgres.sh state
+.run-app.pids
+.install.env
+.sqlite2postgres.json
